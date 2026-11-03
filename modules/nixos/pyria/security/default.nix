@@ -7,5 +7,6 @@
     ./apparmor.nix
     ./allocator.nix
     ./audit.nix
+    ./appliance.nix
   ];
 }

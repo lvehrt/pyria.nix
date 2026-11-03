@@ -105,6 +105,30 @@
           description = "Extra audit rules";
         };
       };
+      # appliance-only knobs. they're great on a kiosk, router or headless
+      # server and will lock you out of (or break) a desktop, so they never
+      # follow pyria.enable.
+      lockKernelModules = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Disable kernel module loading once boot settles (modules_disabled=1).
+          Anything plugged in later only works if its driver is already in
+          boot.kernelModules. Not for machines that hotplug arbitrary hardware.
+        '';
+      };
+      noSetuidWrappers = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Remove every setuid/setgid wrapper (sudo, su, passwd, ping,
+          fusermount, unix_chkpwd, ...). Only for non-interactive machines
+          administered as root over a separate channel (e.g. tailscale ssh):
+          on anything with a human login this locks you out.
+        '';
+      };
       allocator = {
         enable = lib.mkOption {
           type = lib.types.bool;
