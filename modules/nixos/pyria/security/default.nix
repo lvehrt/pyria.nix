@@ -1,3 +1,11 @@
-{ config, ... }: {
-  security.ima.enable = config.pyria.security.enable;
+{ ... }:
+{
+  # this used to set security.ima.enable, which isn't a nixos option, and it
+  # (and audit.nix) were never imported, so neither ever took effect.
+  imports = [
+    ./network.nix
+    ./apparmor.nix
+    ./allocator.nix
+    ./audit.nix
+  ];
 }
