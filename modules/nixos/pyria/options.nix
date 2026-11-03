@@ -23,14 +23,34 @@
         description = "Enable Kernel-level hardening";
       };
       flavor = lib.mkOption {
-        type = lib.types.enum [ "mainline" "hardened" "lts" ];
-        default = "hardened";
-        description = "Which kernel to use (e.g. mainline for linux, hardened for linux-hardened)";
+        # "hardened" is kept in the enum only so old configs get a clear
+        # assertion instead of an enum error, see kernel/flavor.nix
+        type = lib.types.enum [ "mainline" "lts" "hardened" ];
+        default = "mainline";
+        description = ''
+          Which kernel to use: "mainline" (linuxPackages_latest) or "lts"
+          (linuxPackages). "hardened" (linux-hardened) is no longer available,
+          nixpkgs dropped it in 26.05 for lack of maintenance.
+        '';
       };
       config = lib.mkOption {
-        type = lib.types.enum [ "hardened" "fortress" ];
-        default = "hardened";
+        # "hardened" was the old name of "common"
+        type = lib.types.enum [ "common" "hardened" "fortress" ];
+        default = "common";
+        apply = v: if v == "hardened" then "common" else v;
         description = "Which set of kernel sysctls and commandline arguments to use";
+      };
+      userNamespaces = lib.mkOption {
+        type = lib.types.bool;
+        default = config.pyria.kernel.config != "fortress";
+        defaultText = lib.literalExpression ''config.pyria.kernel.config != "fortress"'';
+        description = ''
+          Allow user namespace creation. Browsers (chromium/firefox sandboxes),
+          flatpak, bubblewrap, proton/steam's pressure-vessel and rootless
+          containers all need them, so they're on unless running "fortress".
+          When off, user.max_user_namespaces is 0 for everyone (root can raise
+          it again at runtime) and the nix build sandbox has to be disabled.
+        '';
       };
     };
     security = {
