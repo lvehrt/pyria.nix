@@ -45,16 +45,35 @@ the hardening documentation found below.
 ## page 1: hardening the kernel
 
 the most obvious step in hardening a linux distro is to harden the kernel. we
-offer configuration as to what flavor (fork/version) and config (sysctls and
-kernel parameters) are used. these config options are available at 
-`config.pyria.kernel.{flavor,config}`
+offer configuration as to what flavor (version) and config (sysctls and
+kernel parameters) are used. these config options are available at
+`config.pyria.kernel.{flavor,config,userNamespaces}`
+
+every knob below was checked against the nixos 7.3 kernel and nixpkgs 26.11.
+knobs that only exist on other distros' kernels are silently ignored by the
+kernel, which makes them worse than useless: they look like protection.
+
+### kernel flavor
+
+`flavor` is `"mainline"` (`linuxPackages_latest`, the default) or `"lts"`.
+the `"hardened"` flavor (linux-hardened) is gone: nixpkgs removed
+`linux_hardened` in 26.05 for lack of maintenance, and pyria's own build of it
+never evaluated. an unmaintained fork is worse than a patched mainline, so its
+protections are approximated with the params and sysctls below instead.
+setting `flavor = "hardened"` fails with an assertion explaining this.
+
+for context, nixos itself stopped shipping a hardening baseline: 26.05 removed
+`profiles/hardened` ("more of a grab bag of settings than a cohesive security
+policy") and 26.11 removed `security.unprivilegedUsernsClone`. pyria is
+deliberately the opinionated baseline nixos no longer is.
 
 ### `"common"` kernel configuration
 
-this is the secure daily-driver baseline. it incorporates everything that was
-previously split across the `"loose"` and `"hardened"` tiers — there is no
-longer a softer option. if you need ptrace or user namespaces, apparmor handles
-per-application delegation instead of lowering the system-wide floor.
+this is the secure daily-driver baseline (the default; `"hardened"` is still
+accepted as its old name). it incorporates everything that was previously split
+across the `"loose"` and `"hardened"` tiers — there is no longer a softer
+option. user namespaces stay available here, because browsers, flatpak and
+proton depend on them; see `userNamespaces` below.
 
 ####  kernel parameters
 
@@ -69,22 +88,26 @@ allocator, catching heap corruption at the cost of a small performance hit.
 syscall. this makes stack-based kernel exploits much harder to aim.
 - `page_alloc.shuffle=1` - randomizes the free page list, making some classes
 of heap attacks significantly harder.
-- `pti=on` - page table isolation, the meltdown fix. keeps kernel page tables
-out of userspace.
+- `pti=on` (via `security.forcePageTableIsolation`) - page table isolation, the
+meltdown fix. keeps kernel page tables out of userspace, even on cpus that
+claim not to need it.
 - `spectre_v2=on` - spectre variant 2 mitigation.
 - `spec_store_bypass_disable=on` - spectre v4 mitigation.
 - `mds=full` - mitigates microarchitectural data sampling, preventing a class
 of bugs that leak data across cpu boundaries.
 - `kvm.nx_huge_pages=force` - forces NX bits on KVM huge pages, mitigating the
 iTLB multihit vulnerability.
-- `amd_iommu=on`, `iommu.strict=1`, `iommu.passthrough=0` - enables amd iommu
-in strict mode, devices can only DMA to memory they're explicitly allowed to
-access. prevents a compromised/malicious device from reading arbitrary memory.
+- `iommu=force`, `intel_iommu=on`, `iommu.strict=1`, `iommu.passthrough=0` -
+enables the iommu in strict mode on both vendors, devices can only DMA to
+memory they're explicitly allowed to access. prevents a compromised/malicious
+device from reading arbitrary memory. (this used to be `amd_iommu=on`, which
+isn't a value that parameter accepts; amd's iommu is on by default anyway.)
 - `efi=disable_early_pci_dma` - disables pci dma prior to iommu initialization,
 preventing early-boot malicious/compromised devices from reading arbitrary
 memory.
 - `mem_encrypt=on` - enables memory encryption. for my amd machine, this is SME;
 my bios supports TSME so this is redundant but it's nice to explicitly opt-in.
+ignored on intel.
 - `random.trust_cpu=off` - we refuse to exclusively trust the cpu for entropy,
 opting to include `jitterentropy_rng` as an initrd module to help.
 - `random.trust_bootloader=off` - we also refuse to trust the bootloader for
@@ -92,13 +115,27 @@ entropy.
 - `vsyscall=none` - removes the vulnerable legacy vsyscall mechanism.
 - `debugfs=off` - explicitly disables debugfs, which exposes internal kernel
 information.
-- `module.sig_enforce` - block all unsigned modules.
+- `module.sig_enforce` - block all unsigned modules. since 7.3 this needs the
+module certs embedded in the kernel image, which `kernel/module-certs.nix`
+does; without it nothing, including your disk driver, would load.
 - `lockdown=confidentiality` - kernel lockdown mode; blocks `/dev/mem`, raw
 disk access, hibernation, and other paths that could leak or overwrite kernel
 memory. this is the highest lockdown level.
+- `nohibernate` + `kernel.kexec_load_disabled=1` (via
+`security.protectKernelImage`) - no replacing the running kernel.
 - `oops=panic` - if the kernel hits an oops, panic instead of continuing. a
 kernel that has oops'd is likely in a vulnerable state.
-- `apparmor=1` - enables the apparmor LSM.
+- `apparmor=1` and `lsm=...,apparmor,...` - set by the nixos apparmor module
+when `pyria.security.apparmor` is on (pyria no longer adds `apparmor=1` by
+hand). the `lsm=` part is what actually stacks apparmor next to landlock and
+yama.
+
+*removed:* `ima_appraise=enforce`, `ima_appraise_tcb`, `ima_hash=sha256`.
+nixpkgs builds the kernel with IMA but without `CONFIG_IMA_APPRAISE`, so these
+did nothing, and the nix store can't carry the `security.ima` xattrs appraisal
+needs anyway. the nix-shaped way to get "only run verified code" is IPE (built
+into nixpkgs kernels since 6.12) enforcing a dm-verity store; that's on the
+list for page 3.
 
 #### sysctl parameters
 
@@ -110,9 +147,9 @@ pointer dereference exploits.
 - `kernel.dmesg_restrict=1` - only root can read `dmesg`.
 - `kernel.printk="3 3 3 3"` - limits what kernel messages get printed to the
 console.
-- `kernel.kexec_load_disabled=1` - disables `kexec`, which would normally allow
-runtime kernel-swapping.
-- `kernel.core_pattern="|/bin/false"` - core dumps get silently discarded.
+- core dumps are discarded via `systemd.coredump` (`Storage=none`,
+`ProcessSizeMax=0`). this used to be `kernel.core_pattern="|/bin/false"`, but
+nixos has no `/bin/false` and systemd-coredump owns that sysctl.
 - `fs.suid_dumpable=0` - setuid programs dont produce core dumps to begin with.
 - `net.core.bpf_jit_harden=2` - hardens the BPF JIT compiler, reducing its
 attack surface.
@@ -133,13 +170,23 @@ loading.
   proton-battleye have legitimate reasons to ptrace child processes. instead,
   apparmor profiles grant the `ptrace` permission explicitly to the specific
   applications that need it; everything else is blocked at the apparmor layer.
-- `kernel.unprivileged_userns_clone=1` with
-  `kernel.apparmor_restrict_unprivileged_userns=1` and
-  `kernel.apparmor_restrict_unprivileged_unconfined=1` - user namespaces are
-  enabled at the kernel level but apparmor gates them per-application. a process
-  must have an apparmor profile that explicitly grants userns before creation
-  succeeds; unconfined processes are also blocked. this lets containers and
-  chromium-sandboxed browsers work without opening userns to everything.
+
+#### user namespaces: `pyria.kernel.userNamespaces`
+
+pyria used to gate user namespaces per-application with
+`kernel.unprivileged_userns_clone=1` plus
+`kernel.apparmor_restrict_unprivileged_userns=1` /
+`kernel.apparmor_restrict_unprivileged_unconfined=1`. none of those exist on the
+kernels nixos ships: the first is a debian/linux-hardened patch, the other two
+are an ubuntu kernel patch. the kernel ignored them and userns stayed fully
+open (`user.max_user_namespaces` at its default, ~95k on a typical desktop).
+
+now it's an honest on/off switch backed by `security.allowUserNamespaces`:
+on for `"common"`, off for `"fortress"`. off means
+`user.max_user_namespaces=0` for everyone, which also breaks the nix build
+sandbox, so pyria sets `nix.settings.sandbox = false` (mkDefault) with it.
+note root can raise the limit again at runtime; this guards the step *before*
+root, which is where most recent local privilege escalations start.
 
 *network-specific sysctl params, these often apply to both ipv4 and ipv6*
 - `tcp_rfc1337=1` - protects against TIME-WAIT assassination attacks.
@@ -180,8 +227,11 @@ L1 data cache on each kernel → user transition; nosmt reduces the cost.
 
 - `kernel.yama.ptrace_scope=3` - nobody can ptrace *anything*, overriding
   common's apparmor-delegated scope 1. no exceptions.
-- `kernel.unprivileged_userns_clone=0` - fully disables user namespace creation,
-  overriding common's apparmor-gated approach. no exceptions.
+- `user.max_user_namespaces=0` (`userNamespaces` defaults to off here) - no
+  user namespaces for anyone. no browser sandboxes, flatpak or proton, and nix
+  builds run without the sandbox. no exceptions.
+
+`nosmt` above now comes from `security.allowSimultaneousMultithreading = false`.
 
 ### blacklisted modules
 
@@ -197,6 +247,27 @@ use, have large attack surfaces, and are often ripe with CVEs:
 ```
 
 ## page 2: hardening userspace
+
+### subsection 0: auditing
+
+`pyria.security.audit` (on with `pyria.security.enable`) turns on the kernel
+audit subsystem and auditd, logging every `execve`, setuid/setgid/capset,
+socket creation, module load/unload syscalls, and writes to `/etc/passwd`,
+`/etc/shadow`, `/etc/sudoers` and `/root/.ssh`. this module existed before but
+was never imported, so none of it ran. the old `/sbin/insmod` style watches
+were replaced with syscall rules, since nothing lives in `/sbin` on nixos.
+
+### subsection 0.5: appliance knobs (opt-in only)
+
+two options never follow `pyria.enable`, because they break interactive
+machines:
+
+- `pyria.security.lockKernelModules` - `modules_disabled=1` once boot settles.
+  hardware plugged in later only works if its driver is in `boot.kernelModules`.
+- `pyria.security.noSetuidWrappers` - zero setuid/setgid binaries (no sudo, su,
+  passwd, ping, fusermount, ...) and dbus-broker instead of dbus-daemon. only
+  for machines administered as root over a separate channel such as
+  tailscale ssh; anywhere else it locks you out.
 
 ### subsection a: global permissions via apparmor
 
