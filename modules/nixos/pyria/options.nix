@@ -64,6 +64,19 @@
         '';
       };
     };
+    services = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule {
+        options.harden = lib.mkEnableOption "pyria's systemd sandboxing baseline for this service";
+      });
+      default = { };
+      example = lib.literalExpression ''{ jellyfin.harden = true; }'';
+      description = ''
+        Apply a systemd hardening baseline (see security/services.nix) to
+        named, existing services. Every setting is mkDefault, so anything the
+        service's own module sets wins; override others per service through
+        systemd.services.<name>.serviceConfig.
+      '';
+    };
     security = {
       enable = lib.mkOption {
         type = lib.types.bool;

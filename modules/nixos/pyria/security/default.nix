@@ -12,5 +12,6 @@
     ./escalation.nix
     ./time.nix
     ./swap.nix
+    ./services.nix
   ];
 }
