@@ -83,6 +83,26 @@
         '';
       };
     };
+    nix.localBuilds = lib.mkOption {
+      type = lib.types.enum [ "sandboxed" "unsandboxed" "none" ];
+      default = if config.pyria.kernel.userNamespaces then "sandboxed" else "unsandboxed";
+      defaultText = lib.literalExpression ''if config.pyria.kernel.userNamespaces then "sandboxed" else "unsandboxed"'';
+      description = ''
+        How this machine builds derivations. The nix sandbox needs user
+        namespaces, and user.max_user_namespaces=0 (pyria.kernel.userNamespaces
+        = false, the fortress default) stops root too, so there is no way to
+        keep both.
+        - "sandboxed": the nixos default. Needs user namespaces.
+        - "unsandboxed": builds run as nixbld users with no sandbox, so a
+          malicious derivation can read anything world-readable and reach the
+          network. Only root and wheel may talk to the nix daemon at all,
+          which keeps untrusted users from submitting derivations.
+        - "none": no local builds (max-jobs = 0). Closures are built on
+          another machine and copied over (nixos-rebuild --build-host,
+          deploy-rs, colmena). The strongest choice for a fortress machine
+          that doesn't need to build.
+      '';
+    };
     services = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         options.harden = lib.mkEnableOption "pyria's systemd sandboxing baseline for this service";

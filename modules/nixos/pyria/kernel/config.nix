@@ -146,10 +146,8 @@ in {
     security.allowSimultaneousMultithreading = !fortress;
 
     # off = user.max_user_namespaces=0. the nix build sandbox needs userns,
-    # so it has to go too; builds then run unsandboxed, which is a real
-    # trade-off on a machine that builds untrusted derivations.
+    # see pyria.nix.localBuilds (security/nix.nix) for what happens instead
     security.allowUserNamespaces = cfg.userNamespaces;
-    nix.settings.sandbox = lib.mkIf (!cfg.userNamespaces) (lib.mkDefault false);
 
     # no core dumps anywhere: they can hold keys, tokens, decrypted data
     systemd.coredump.settings.Coredump = {

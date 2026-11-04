@@ -13,5 +13,6 @@
     ./time.nix
     ./swap.nix
     ./services.nix
+    ./nix.nix
   ];
 }
