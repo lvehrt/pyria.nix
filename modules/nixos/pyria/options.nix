@@ -193,14 +193,39 @@
       };
       escalation = lib.mkOption {
         type = lib.types.enum [ "sudo" "sudo-rs" "run0" ];
-        default = "sudo";
+        default = "sudo-rs";
         description = ''
-          Which privilege escalation tool to use. "sudo" keeps nixos' default;
-          "sudo-rs" is the memory-safe rewrite; "run0" is systemd's, which
-          needs no setuid binary at all (it asks polkit, and the command runs
-          as a transient unit). sudo/sudo-rs are restricted to wheel either way.
-          Ignored when noSetuidWrappers is on.
+          Which privilege escalation tool to use. "sudo-rs" (the default) is
+          the memory-safe rewrite; "sudo" keeps the original; "run0" is
+          systemd's, which needs no setuid binary at all (it asks polkit, and
+          the command runs as a transient unit). sudo/sudo-rs are restricted
+          to wheel either way. setuid escalation is meant to go away
+          eventually, so run0 is the path to move to. Ignored when
+          noSetuidWrappers is on.
         '';
+      };
+      sudoShim = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            With escalation = "run0", also provide a `sudo` command that
+            forwards to run0, so scripts and muscle memory keep working
+            without a setuid sudo. Uses `package` when set, otherwise nixpkgs'
+            own run0 sudo-shim.
+          '';
+        };
+        package = lib.mkOption {
+          type = lib.types.nullOr lib.types.package;
+          default = null;
+          example = lib.literalExpression "inputs.pyria-rs.packages.\${system}.pyria-sudo";
+          description = ''
+            A non-setuid sudo replacement that provides bin/sudo, such as
+            pyria.rs' pyria-sudo once it ships. null uses nixpkgs'
+            security.run0.sudo-shim.
+          '';
+        };
       };
       # appliance-only knobs. they're great on a kiosk, router or headless
       # server and will lock you out of (or break) a desktop, so they never
