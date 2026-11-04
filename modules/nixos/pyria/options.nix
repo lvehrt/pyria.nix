@@ -1,4 +1,4 @@
-{ lib, config, ... }:
+{ lib, config, options, ... }:
 {
   options.pyria = {
     enable = lib.mkOption {
@@ -168,6 +168,20 @@
           type = lib.types.bool;
           default = config.pyria.security.apparmor.enable;
           description = "Use stricter AppArmor settings";
+        };
+        apparmorD = lib.mkOption {
+          type = lib.types.bool;
+          default = options.security.apparmor ? apparmor-d;
+          defaultText = lib.literalExpression "options.security.apparmor ? apparmor-d";
+          description = ''
+            Load apparmor.d through apparmor.nix's module
+            (security.apparmor.apparmor-d: upstream profiles with exact
+            store-path attachments and a build-time overlap check). On by
+            default when that module is present, which pyria imports
+            automatically from an apparmor-nix input that exports
+            nixosModules.default. Otherwise pyria falls back to the older
+            apparmor-d-nix package, if the overlay provides it.
+          '';
         };
         dbusMediation = lib.mkOption {
           type = lib.types.bool;

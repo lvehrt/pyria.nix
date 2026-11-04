@@ -1,15 +1,35 @@
-{ lib, config, pkgs, ... }:
+{ lib, config, options, pkgs, ... }:
 let
   cfg = config.pyria.security.apparmor;
   dbusImpl = config.services.dbus.implementation;
+  hasModule = options.security.apparmor ? apparmor-d;
 in
 {
   config = lib.mkMerge [
     {
       security.apparmor.enable = cfg.enable;
       security.apparmor.killUnconfinedConfinables = cfg.strict;
-      security.apparmor.packages = lib.optionals cfg.enable [ pkgs.apparmor-d-nix ];
+      # legacy path: the old apparmor.nix overlay's prebuilt profile set
+      security.apparmor.packages = lib.optionals (
+        cfg.enable && !cfg.apparmorD && pkgs ? apparmor-d-nix
+      ) [ pkgs.apparmor-d-nix ];
+      assertions = [
+        {
+          assertion = cfg.apparmorD -> hasModule;
+          message = ''
+            pyria.security.apparmor.apparmorD needs apparmor.nix's nixos
+            module (security.apparmor.apparmor-d). pass an apparmor-nix input
+            that exports nixosModules.default, or import the module yourself.
+          '';
+        }
+      ];
     }
+    # interface with apparmor.nix: only security.apparmor.apparmor-d.enable is
+    # set here; everything else (exclusions, state, fallback, overlaps) is
+    # configured on that module directly.
+    (lib.optionalAttrs hasModule {
+      security.apparmor.apparmor-d.enable = lib.mkDefault (cfg.enable && cfg.apparmorD);
+    })
     (lib.mkIf (cfg.enable && cfg.dbusMediation) {
       # only dbus-daemon can mediate: nixpkgs builds dbus-broker without its
       # apparmor meson option (off upstream) and without libapparmor
