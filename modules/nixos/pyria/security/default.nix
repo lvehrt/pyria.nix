@@ -8,5 +8,6 @@
     ./allocator.nix
     ./audit.nix
     ./appliance.nix
+    ./system.nix
   ];
 }
