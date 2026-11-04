@@ -10,5 +10,6 @@
     ./appliance.nix
     ./system.nix
     ./escalation.nix
+    ./time.nix
   ];
 }

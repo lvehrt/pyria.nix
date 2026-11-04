@@ -116,6 +116,21 @@
           description = "Extra audit rules";
         };
       };
+      nts = {
+        enable = lib.mkOption {
+          type = lib.types.bool;
+          default = config.pyria.security.enable;
+          description = ''
+            Sync time with chrony over NTS (authenticated NTP) instead of
+            plain, spoofable NTP via timesyncd.
+          '';
+        };
+        servers = lib.mkOption {
+          type = lib.types.listOf lib.types.str;
+          default = [ "time.cloudflare.com" "nts.netnod.se" "ptbtime1.ptb.de" ];
+          description = "NTS-capable time servers.";
+        };
+      };
       escalation = lib.mkOption {
         type = lib.types.enum [ "sudo" "sudo-rs" "run0" ];
         default = "sudo";
