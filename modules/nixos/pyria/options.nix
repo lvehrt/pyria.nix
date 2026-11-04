@@ -135,12 +135,22 @@
           default = config.pyria.security.apparmor.enable;
           description = "Use stricter AppArmor settings";
         };
-        dbusWarning = lib.mkOption {
+        dbusMediation = lib.mkOption {
           type = lib.types.bool;
-          default = true;
+          default = false;
+          example = true;
           description = ''
-            Warn when apparmor is on but the d-bus bus is dbus-broker, which
-            nixpkgs builds without apparmor mediation.
+            Run the system bus on dbus-daemon instead of dbus-broker so
+            apparmor profiles can mediate d-bus messages. nixpkgs builds
+            dbus-broker without apparmor support, so under broker (the nixos
+            default) only file and capability rules apply.
+
+            Off by default: broker is faster and is what nixos tests against,
+            the profiles pyria loads today don't carry dbus rules worth
+            enforcing yet, and dbus-daemon needs a setuid launch helper, so
+            it can't be combined with noSetuidWrappers. Switching the
+            implementation takes a reboot (nixos-rebuild refuses to switch
+            it live). Turn it on once the loaded policy has dbus rules.
           '';
         };
       };
