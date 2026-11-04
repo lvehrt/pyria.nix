@@ -125,6 +125,11 @@ memory. this is the highest lockdown level.
 `security.protectKernelImage`) - no replacing the running kernel.
 - `oops=panic` - if the kernel hits an oops, panic instead of continuing. a
 kernel that has oops'd is likely in a vulnerable state.
+- `bdev_allow_write_mounted=0` - nothing but the mounted filesystem itself may
+write to a mounted block device. closes a class of exploits that corrupt a
+filesystem by writing to its raw device underneath it. cost: tools that write
+to mounted devices (some partition editors, live `dd` onto a mounted disk)
+refuse.
 - `apparmor=1` and `lsm=...,apparmor,...` - set by the nixos apparmor module
 when `pyria.security.apparmor` is on (pyria no longer adds `apparmor=1` by
 hand). the `lsm=` part is what actually stacks apparmor next to landlock and
@@ -163,6 +168,10 @@ files, and prevents privilege escalation via O_CREAT.
 - `dev.tty.ldisc_autoload=0` - disables automatic TTY line discipline module
 loading.
 - `kernel.sysrq=4` - only allow `sync` sysrqs.
+- `kernel.warn_limit=100` / `kernel.oops_limit=100` - panic after 100 kernel
+WARN()s or oopses. `oops=panic` already panics on the first oops in most
+contexts; these catch exploits that brute-force through repeated warnings or
+oopses that don't panic. a healthy machine never gets near 100.
 - `kernel.randomize_va_space=2` - full ASLR.
 - `kernel.perf_event_paranoid=3` - `perf` events restricted to root only.
 - `kernel.yama.ptrace_scope=1` - a process may only ptrace its own children.
@@ -222,6 +231,10 @@ immediately lose 30-50% of your cpu performance.
 kernel → user transition; nosmt reduces the performance cost of this.
 - `l1tf=full,nosmt` - mitigates L1 terminal faults (Foreshadow), flushing the
 L1 data cache on each kernel → user transition; nosmt reduces the cost.
+- `ia32_emulation=0` (`pyria.kernel.disableIa32`, default on only here) -
+removes the 32-bit syscall entry points, a recurring source of kernel bugs.
+breaks every 32-bit program: steam's client, the 32-bit half of proton/wine,
+older games. can be turned on outside fortress too.
 
 #### sysctl parameters
 
@@ -257,6 +270,45 @@ socket creation, module load/unload syscalls, and writes to `/etc/passwd`,
 was never imported, so none of it ran. the old `/sbin/insmod` style watches
 were replaced with syscall rules, since nothing lives in `/sbin` on nixos.
 
+### subsection 0.25: system defaults
+
+on with `pyria.security.enable`, every one `mkDefault` so it can be overridden:
+
+- **no boot menu editor** (`boot.loader.systemd-boot.editor = false`). the
+systemd-boot editor lets anyone at the keyboard add `init=/bin/sh` to the kernel
+command line and get root. cost: you can't fix a bad kernel param at boot; pick
+an older generation instead. lanzaboote users aren't affected either way.
+- **no initrd emergency shell** (`boot.initrd.systemd.emergencyAccess = false`).
+stage 1 failing no longer drops to a root prompt. cost: a broken initrd needs a
+rescue usb.
+- **no setuid pkexec** (`security.polkit.enablePkexecWrapper = false`). pkexec
+was "pwnkit" (cve-2021-4034); polkit itself keeps working over d-bus.
+- **stronger password hashing** (`security.loginDefs` `YESCRYPT_COST_FACTOR = 8`,
+up from 5). yescrypt and `UMASK 077` were already the nixpkgs defaults, so
+there's no extra umask option. each step roughly doubles hashing time, slowing
+offline cracking of a leaked `/etc/shadow`. it only applies to passwords set
+with `passwd`/`chpasswd`, not `users.users.*.hashedPassword`.
+- **d-bus apparmor mediation** (`services.dbus.apparmor = "enabled"` when
+apparmor is on). profiles can now restrict who a program talks to on the bus,
+not just which files it opens.
+- **wheel-only sudo** (`security.sudo.execWheelOnly`). non-wheel users can't
+execute sudo at all, so bugs in its argument parsing ("baron samedit",
+cve-2021-3156) are out of their reach. `pyria.security.escalation` picks
+`"sudo"` (default), `"sudo-rs"` (memory-safe rewrite, also wheel-only) or
+`"run0"` (systemd's, no setuid binary at all, goes through polkit).
+- **authenticated time** (`pyria.security.nts`). chrony with NTS against
+time.cloudflare.com, nts.netnod.se and ptbtime1.ptb.de replaces timesyncd's
+plain ntp, which anyone on-path can spoof. a moved clock resurrects expired
+certificates and confuses totp and logs. cost: needs outbound tcp 4460 for the
+nts key exchange, and a different set of servers than the nixos pool.
+- **unencrypted swap warning** (`pyria.security.swap.warnUnencrypted`). swap
+holds whatever was paged out, keys included. `swapDevices` is yours, so pyria
+warns about raw `/dev/...` partitions that aren't `randomEncryption`'d or behind
+`/dev/mapper` rather than rewriting them (swap files and luks are left alone).
+`randomEncryption` costs hibernation, which `pyria.kernel` already blocks.
+`pyria.security.swap.zram` (opt-in) uses zram instead: compressed swap that
+never touches the disk.
+
 ### subsection 0.5: appliance knobs (opt-in only)
 
 two options never follow `pyria.enable`, because they break interactive
@@ -267,7 +319,28 @@ machines:
 - `pyria.security.noSetuidWrappers` - zero setuid/setgid binaries (no sudo, su,
   passwd, ping, fusermount, ...) and dbus-broker instead of dbus-daemon. only
   for machines administered as root over a separate channel such as
-  tailscale ssh; anywhere else it locks you out.
+  tailscale ssh; anywhere else it locks you out. `escalation` is ignored here.
+- `pyria.security.usbguard` - usb default-deny against badusb / rubber-ducky
+  devices. devices plugged in when usbguard starts are allowed (so turning it on
+  can't lock out your keyboard), anything plugged in later is blocked. write a
+  real policy with `usbguard generate-policy` into `services.usbguard.rules`.
+  cost: every new device needs a rule.
+- `pyria.security.immutableEtc` - `/etc` is a read-only overlay built from your
+  config (`system.etc.overlay.mutable = false`), with static users (userborn,
+  `users.mutableUsers = false`). nothing, root included, can edit `/etc` at
+  runtime, so persistence via a modified config or a new account is gone.
+  cost: no `passwd`/`useradd`, every change is a rebuild. on tmpfs-root setups
+  `/var/lib/nixos` must be persisted (userborn keeps passwd/group there), or
+  uids get reassigned on every boot.
+- `pyria.services.<name>.harden` - a systemd sandboxing baseline for a named
+  service: read-only system and home (`ProtectSystem=strict`, `ProtectHome`),
+  `NoNewPrivileges`, private tmp and devices, kernel/clock/hostname protection,
+  no namespaces, `MemoryDenyWriteExecute`, a `@system-service` syscall filter,
+  inet/unix sockets only, umask 077. all `mkDefault`, so the service's own module
+  wins where it disagrees. the two most often loosened are `ProtectSystem`
+  (add `ReadWritePaths`) and `MemoryDenyWriteExecute` (anything with a jit:
+  node, java, .net, some transcoders). a name with no such service fails an
+  assertion.
 
 ### subsection a: global permissions via apparmor
 
@@ -293,4 +366,16 @@ more than well with apparmor, IMA, and fs-verity.
 it's currently in the works, you can check back soon to see progress!
 
 ## page 3: hardening the boot process and securing data at rest.
+
+future work, not implemented yet:
+
+- **systemd-pcrlock / signed pcr policies** so tpm-bound luks survives
+legitimate firmware and kernel updates instead of needing re-enrollment.
+- **IPE + dm-verity store**: IPE is built into nixpkgs kernels since 6.12 and
+can enforce "only execute from dm-verity volumes". with
+`image.repart.verityStore` it gives kernel-enforced allowlisting of executables,
+the nix-shaped replacement for IMA appraisal. no nixos module for IPE yet, and it
+needs image-based updates instead of `nixos-rebuild`.
+- **a `systemd-analyze security` check** that fails the build when a service's
+exposure score regresses, to keep `pyria.services.*.harden` honest.
 
