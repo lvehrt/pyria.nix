@@ -11,5 +11,6 @@
     ./system.nix
     ./escalation.nix
     ./time.nix
+    ./swap.nix
   ];
 }

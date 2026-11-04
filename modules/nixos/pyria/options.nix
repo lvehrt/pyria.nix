@@ -131,6 +131,26 @@
           description = "NTS-capable time servers.";
         };
       };
+      swap = {
+        warnUnencrypted = lib.mkOption {
+          type = lib.types.bool;
+          default = config.pyria.security.enable;
+          description = ''
+            Warn about swapDevices that are neither randomEncryption'd nor on
+            a /dev/mapper (e.g. luks) device. swap holds whatever was paged
+            out: keys, passwords, decrypted files.
+          '';
+        };
+        zram = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            Use compressed swap in ram (zramSwap) instead of, or before, disk
+            swap. nothing paged out ever reaches the disk.
+          '';
+        };
+      };
       escalation = lib.mkOption {
         type = lib.types.enum [ "sudo" "sudo-rs" "run0" ];
         default = "sudo";
