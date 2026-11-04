@@ -186,6 +186,28 @@
           on anything with a human login this locks you out.
         '';
       };
+      usbguard = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Block usb devices by default (badusb, rubber-ducky style attacks).
+          Devices present when usbguard starts are allowed; anything plugged in
+          later is blocked until a rule allows it. Write real rules with
+          `usbguard generate-policy` into services.usbguard.rules.
+        '';
+      };
+      immutableEtc = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          Build /etc as a read-only overlay (system.etc.overlay, mutable =
+          false) with static users (userborn, users.mutableUsers = false).
+          Nothing, not even root, can edit /etc at runtime. On impermanent
+          roots, /var/lib/nixos must be persisted, or uids get reassigned.
+        '';
+      };
       allocator = {
         enable = lib.mkOption {
           type = lib.types.bool;
