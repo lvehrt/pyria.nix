@@ -192,10 +192,39 @@ open (`user.max_user_namespaces` at its default, ~95k on a typical desktop).
 
 now it's an honest on/off switch backed by `security.allowUserNamespaces`:
 on for `"common"`, off for `"fortress"`. off means
-`user.max_user_namespaces=0` for everyone, which also breaks the nix build
-sandbox, so pyria sets `nix.settings.sandbox = false` (mkDefault) with it.
-note root can raise the limit again at runtime; this guards the step *before*
-root, which is where most recent local privilege escalations start.
+`user.max_user_namespaces=0` for everyone. note root can raise the limit again
+at runtime; this guards the step *before* root, which is where most recent
+local privilege escalations start.
+
+the limit binds root as well, so it also breaks the nix build sandbox. there's
+no mainline knob that keeps userns for nix-daemon alone, so
+`pyria.nix.localBuilds` makes the trade explicit:
+
+- `"sandboxed"` - the nixos default. needs user namespaces.
+- `"unsandboxed"` - the default when userns is off. builds run as nixbld
+  users without a sandbox, so only root and `@wheel` may talk to the nix daemon
+  (`allowed-users`): untrusted users can't submit build code.
+- `"none"` - no local builds at all (`max-jobs = 0`). build on another machine
+  and copy the closure over (`nixos-rebuild --build-host`, deploy-rs, colmena).
+  the strongest choice for a fortress machine.
+
+#### anti-cheat: `pyria.kernel.eacCompat` (beta)
+
+relaxes only what kernel-aware anti-cheat and steam/proton need:
+
+- `lockdown=integrity` instead of `confidentiality`. integrity still blocks
+  unsigned modules, `/dev/mem`, kexec and hibernation; confidentiality also
+  hides kernel memory from bpf, kprobes, perf and tracefs readers, which an
+  anti-cheat inspecting the running system needs.
+- no hardened_malloc preload (it lands in every game process).
+- user namespaces and 32-bit syscalls stay on even under `"fortress"`
+  (pressure-vessel and the steam client need them).
+
+setting `userNamespaces = false`, `disableIa32 = true` or the hardened allocator
+together with it is an assertion. epic hasn't published what eac v2 checks on
+linux, so treat the lockdown level as the working assumption it is.
+`kernel/fedora.nix` holds the (empty) idea of booting a distro-signed
+shim + kernel for anti-cheat that attests the boot chain.
 
 *network-specific sysctl params, these often apply to both ipv4 and ipv6*
 - `tcp_rfc1337=1` - protects against TIME-WAIT assassination attacks.
@@ -264,11 +293,25 @@ use, have large attack surfaces, and are often ripe with CVEs:
 ### subsection 0: auditing
 
 `pyria.security.audit` (on with `pyria.security.enable`) turns on the kernel
-audit subsystem and auditd, logging every `execve`, setuid/setgid/capset,
-socket creation, module load/unload syscalls, and writes to `/etc/passwd`,
-`/etc/shadow`, `/etc/sudoers` and `/root/.ssh`. this module existed before but
-was never imported, so none of it ran. the old `/sbin/insmod` style watches
-were replaced with syscall rules, since nothing lives in `/sbin` on nixos.
+audit subsystem and auditd. `pyria.security.audit.level` picks how much it
+records:
+
+- `"minimal"` - writes to passwd/shadow/group/gshadow/sudoers, kernel module
+  load/unload, kexec, and setting the clock. near-silent on a healthy system.
+- `"standard"` (default) - minimal, plus every command a real login (auid
+  &ge; 1000) runs as root, uid/gid/capability changes and clock adjustments
+  they make, and writes to `/root/.ssh`. the trail you want after a
+  compromise, at a volume a desktop can keep.
+- `"verbose"` - standard, plus every `execve` and `socket()` by anyone.
+  thousands of records a minute; for servers with a log shipper or short
+  investigations.
+
+every rule carries a key (`ausearch -k root-exec`), exec rules cover
+`execveat` too, and the exec and module rules get 32-bit (`arch=b32`)
+variants unless `disableIa32` removed that entry point. chrony's routine
+`adjtimex` calls aren't logged. this module existed before but was never
+imported, so none of it ran; the old `/sbin/insmod` style watches were replaced
+with syscall rules, since nothing lives in `/sbin` on nixos.
 
 ### subsection 0.25: system defaults
 
@@ -288,26 +331,33 @@ up from 5). yescrypt and `UMASK 077` were already the nixpkgs defaults, so
 there's no extra umask option. each step roughly doubles hashing time, slowing
 offline cracking of a leaked `/etc/shadow`. it only applies to passwords set
 with `passwd`/`chpasswd`, not `users.users.*.hashedPassword`.
-- **d-bus apparmor mediation** (`services.dbus.apparmor = "enabled"` when
-apparmor is on and the bus is dbus-daemon). profiles can now restrict who a
-program talks to on the bus, not just which files it opens. under dbus-broker
-(`services.dbus.implementation = "broker"`, the nixos default and what
-`noSetuidWrappers` selects) this is impossible: nixpkgs builds broker without its `apparmor` meson
-option (off by default upstream) and without libapparmor, so pyria leaves the
-setting alone and warns that bus mediation is lost. on a default system that
-means the warning shows up: set `services.dbus.implementation = "dbus"` to
-trade broker for mediation, or `pyria.security.apparmor.dbusWarning = false` to
-accept the loss.
-- **wheel-only sudo** (`security.sudo.execWheelOnly`). non-wheel users can't
-execute sudo at all, so bugs in its argument parsing ("baron samedit",
-cve-2021-3156) are out of their reach. `pyria.security.escalation` picks
-`"sudo"` (default), `"sudo-rs"` (memory-safe rewrite, also wheel-only) or
-`"run0"` (systemd's, no setuid binary at all, goes through polkit).
+- **d-bus apparmor mediation, opt-in** (`pyria.security.apparmor.dbusMediation`).
+profiles can restrict who a program talks to on the bus, not just which files it
+opens, but only under dbus-daemon: nixpkgs builds dbus-broker (the nixos
+default) without its `apparmor` meson option and without libapparmor. turning
+it on moves the system bus to dbus-daemon with `services.dbus.apparmor =
+"enabled"`. it's off by default because the profiles pyria loads don't carry
+d-bus rules worth enforcing yet, broker is what nixos tests against, switching
+the bus implementation takes a reboot, and dbus-daemon's setuid launch helper
+can't coexist with `noSetuidWrappers` (an assertion).
+- **sudo-rs, wheel-only** (`pyria.security.escalation`, default `"sudo-rs"`).
+the memory-safe rewrite, and non-wheel users can't execute it at all, so bugs in
+argument parsing ("baron samedit", cve-2021-3156 in the original) are out of
+their reach. `"sudo"` keeps the original (also wheel-only). `"run0"` is
+systemd's: no setuid binary at all, it goes through polkit and runs the command
+as a transient unit. setuid escalation is meant to go away, so run0 is the
+direction to move in; `pyria.security.sudoShim.enable` gives it a `sudo`
+command (nixpkgs' run0 shim, or `sudoShim.package`, e.g. pyria.rs'
+`pyria-sudo` once it ships).
 - **authenticated time** (`pyria.security.nts`). chrony with NTS against
 time.cloudflare.com, nts.netnod.se and ptbtime1.ptb.de replaces timesyncd's
 plain ntp, which anyone on-path can spoof. a moved clock resurrects expired
-certificates and confuses totp and logs. cost: needs outbound tcp 4460 for the
-nts key exchange, and a different set of servers than the nixos pool.
+certificates and confuses totp and logs. chrony never selects an
+unauthenticated source (`authselectmode require`) and needs
+`pyria.security.nts.minSources` (2) servers to agree before it moves the clock.
+cost: outbound tcp 4460 (nts key exchange) plus udp 123 to those servers; with
+an egress firewall, allow both or the clock stops being disciplined. it
+doesn't fall back to plain ntp.
 - **unencrypted swap warning** (`pyria.security.swap.warnUnencrypted`). swap
 holds whatever was paged out, keys included. `swapDevices` is yours, so pyria
 warns about raw `/dev/...` partitions that aren't `randomEncryption`'d or behind
@@ -349,6 +399,11 @@ machines:
   (add `ReadWritePaths`) and `MemoryDenyWriteExecute` (anything with a jit:
   node, java, .net, some transcoders). a name with no such service fails an
   assertion.
+- `pyria.services.<name>.maxExposure` - fail the build if `systemd-analyze
+  security` rates the service above this score (0-10). set it to the score you
+  reach after hardening, and a later change to the service's module or your
+  overrides can't quietly loosen it. checked offline against the generated
+  unit, inside bubblewrap (the build machine needs user namespaces).
 
 ### subsection a: global permissions via apparmor
 
@@ -359,6 +414,14 @@ priority system to work with non-fhs filesystems and making its dfa segments
 more efficient. our `apparmor.nix` flake provides a mediocre patch while we
 work on patches to apparmor and apparmor.d that we'll be working on adding
 upstream.
+
+pyria uses whatever its `apparmor-nix` input offers. if the input exports
+`nixosModules.default` (apparmor.nix's `security.apparmor.apparmor-d` module:
+upstream apparmor.d with exact store-path attachments and a build-time overlap
+check), pyria imports it and enables it through
+`pyria.security.apparmor.apparmorD`; configure everything else on that module.
+with the older layout pyria falls back to its `apparmor-d-nix` package, and with
+no input it loads no extra profiles.
 
 ### subsection b: kernel-enforced permission isolation via stronghold \[WIP]
 
@@ -384,6 +447,17 @@ can enforce "only execute from dm-verity volumes". with
 `image.repart.verityStore` it gives kernel-enforced allowlisting of executables,
 the nix-shaped replacement for IMA appraisal. no nixos module for IPE yet, and it
 needs image-based updates instead of `nixos-rebuild`.
-- **a `systemd-analyze security` check** that fails the build when a service's
-exposure score regresses, to keep `pyria.services.*.harden` honest.
+
+done: the `systemd-analyze security` check is `pyria.services.<name>.maxExposure`
+(page 2).
+
+## tests
+
+`tests/` is a separate flake pinned to a nixpkgs revision. `tests/run.sh`
+evaluates every profile in `tests/profiles.nix`, checks that each config in
+`tests/must-fail.nix` is refused by an assertion and each in
+`tests/must-fail-build.nix` fails its build check, and with `--vm` boots the
+defaults, fortress and eacCompat profiles in qemu and checks the running
+kernel: cmdline, lockdown level, active lsms, sysctls, userns, audit rules,
+nix daemon settings and the escalation tool.
 
