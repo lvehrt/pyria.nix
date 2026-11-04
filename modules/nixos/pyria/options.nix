@@ -106,6 +106,20 @@
     services = lib.mkOption {
       type = lib.types.attrsOf (lib.types.submodule {
         options.harden = lib.mkEnableOption "pyria's systemd sandboxing baseline for this service";
+        options.maxExposure = lib.mkOption {
+          type = lib.types.nullOr (lib.types.numbers.between 0 10);
+          default = null;
+          example = 3.5;
+          description = ''
+            Fail the system build if `systemd-analyze security` rates this
+            service's exposure above this value (0 = fully locked down,
+            10 = no sandboxing). Set it to the current score after hardening
+            a service so a later change to the service's module, or to its
+            overrides, can't quietly loosen it. Checked offline, against the
+            generated unit file, inside bubblewrap: the machine that builds
+            the system needs user namespaces for the check to run.
+          '';
+        };
       });
       default = { };
       example = lib.literalExpression ''{ jellyfin.harden = true; }'';
