@@ -180,6 +180,24 @@
           default = config.pyria.security.enable;
           description = "Enable auditing.";
         };
+        level = lib.mkOption {
+          type = lib.types.enum [ "minimal" "standard" "verbose" ];
+          default = "standard";
+          description = ''
+            How much the kernel audit log records (see security/audit.nix):
+            - "minimal": changes to accounts and sudoers, kernel module
+              loads, kexec and clock changes. Near-silent on a healthy system.
+            - "standard": minimal, plus every command a logged-in user runs as
+              root and every uid/gid/capability change they make, and ssh key
+              changes for root. The useful trail after a compromise, at a
+              volume a desktop can keep.
+            - "verbose": standard, plus every execve and every socket() by
+              anyone. Thousands of records a minute on a busy machine; for
+              servers with a log shipper, or short investigations.
+            32-bit (b32) variants of the exec and module rules are added
+            unless pyria.kernel.disableIa32 removes that syscall entry point.
+          '';
+        };
         extraRules = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [];
