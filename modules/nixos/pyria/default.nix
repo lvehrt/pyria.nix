@@ -7,6 +7,7 @@
     ./options.nix
     ./kernel/config.nix
     ./kernel/flavor.nix
+    ./kernel/eac.nix
     ./kernel/module-certs.nix
     ./security
   ];

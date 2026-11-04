@@ -22,6 +22,25 @@
         example = true;
         description = "Enable Kernel-level hardening";
       };
+      eacCompat = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          (BETA) Relax only what kernel-aware anti-cheat (Easy Anti-Cheat v2)
+          and Steam/Proton need, and keep everything else:
+          - lockdown=integrity instead of confidentiality. integrity still
+            blocks unsigned modules, /dev/mem, kexec and hibernation;
+            confidentiality additionally hides kernel memory from bpf/kprobe/
+            perf/tracefs readers, which is what an anti-cheat inspecting the
+            running system needs.
+          - no hardened_malloc preload (an LD_PRELOAD'd allocator in every
+            game process breaks some games and looks like injection).
+          - user namespaces and 32-bit syscalls stay on (pressure-vessel and
+            the Steam client need them), even under "fortress".
+          EAC v2's exact requirements aren't published; see kernel/eac.nix.
+        '';
+      };
       flavor = lib.mkOption {
         # "hardened" is kept in the enum only so old configs get a clear
         # assertion instead of an enum error, see kernel/flavor.nix
@@ -42,8 +61,8 @@
       };
       userNamespaces = lib.mkOption {
         type = lib.types.bool;
-        default = config.pyria.kernel.config != "fortress";
-        defaultText = lib.literalExpression ''config.pyria.kernel.config != "fortress"'';
+        default = config.pyria.kernel.config != "fortress" || config.pyria.kernel.eacCompat;
+        defaultText = lib.literalExpression ''config.pyria.kernel.config != "fortress" || config.pyria.kernel.eacCompat'';
         description = ''
           Allow user namespace creation. Browsers (chromium/firefox sandboxes),
           flatpak, bubblewrap, proton/steam's pressure-vessel and rootless
@@ -54,8 +73,8 @@
       };
       disableIa32 = lib.mkOption {
         type = lib.types.bool;
-        default = config.pyria.kernel.config == "fortress";
-        defaultText = lib.literalExpression ''config.pyria.kernel.config == "fortress"'';
+        default = config.pyria.kernel.config == "fortress" && !config.pyria.kernel.eacCompat;
+        defaultText = lib.literalExpression ''config.pyria.kernel.config == "fortress" && !config.pyria.kernel.eacCompat'';
         description = ''
           Boot with ia32_emulation=0, removing the 32-bit syscall entry points
           (a recurring source of kernel bugs). Breaks every 32-bit binary:
@@ -232,7 +251,8 @@
       allocator = {
         enable = lib.mkOption {
           type = lib.types.bool;
-          default = config.pyria.security.enable;
+          default = config.pyria.security.enable && !config.pyria.kernel.eacCompat;
+          defaultText = lib.literalExpression "config.pyria.security.enable && !config.pyria.kernel.eacCompat";
           description = "Replace your system allocator with hardened_malloc";
         };
       };

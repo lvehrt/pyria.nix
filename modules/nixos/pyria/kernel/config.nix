@@ -21,8 +21,9 @@ let
 
 
     # kernel hardening
-    # also blocks hibernation, kexec and unsigned modules even for root
-    "lockdown=confidentiality"
+    # also blocks hibernation, kexec and unsigned modules even for root.
+    # eacCompat drops to integrity, see kernel/eac.nix
+    (if cfg.eacCompat then "lockdown=integrity" else "lockdown=confidentiality")
     "vsyscall=none"
     "debugfs=off"
     "module.sig_enforce"
