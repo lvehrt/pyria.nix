@@ -12,6 +12,17 @@ in
       enable = true;
       enableNTS = true;
       servers = lib.mkDefault cfg.servers;
+      extraConfig = ''
+        # never select an unauthenticated source, even one added later
+        authselectmode require
+        minsources ${toString cfg.minSources}
+      '';
     };
+    assertions = [
+      {
+        assertion = cfg.minSources <= lib.length config.services.chrony.servers;
+        message = "pyria.security.nts.minSources (${toString cfg.minSources}) is more than the ${toString (lib.length config.services.chrony.servers)} configured time servers; the clock would never be set.";
+      }
+    ];
   };
 }

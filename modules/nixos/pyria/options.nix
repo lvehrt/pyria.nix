@@ -216,7 +216,21 @@
         servers = lib.mkOption {
           type = lib.types.listOf lib.types.str;
           default = [ "time.cloudflare.com" "nts.netnod.se" "ptbtime1.ptb.de" ];
-          description = "NTS-capable time servers.";
+          description = ''
+            NTS-capable time servers. Egress needed: tcp 4460 (NTS key
+            exchange) and udp 123 (NTP itself) to each of them. With an
+            outbound firewall, allow both or chrony never gets a key and the
+            clock stops being disciplined (it doesn't fall back to plain NTP).
+          '';
+        };
+        minSources = lib.mkOption {
+          type = lib.types.ints.positive;
+          default = 2;
+          description = ''
+            How many authenticated sources must agree before chrony adjusts
+            the clock, so a single compromised or misbehaving server can't
+            move it alone. Must not exceed the number of servers.
+          '';
         };
       };
       swap = {
