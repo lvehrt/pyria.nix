@@ -116,6 +116,17 @@
           description = "Extra audit rules";
         };
       };
+      escalation = lib.mkOption {
+        type = lib.types.enum [ "sudo" "sudo-rs" "run0" ];
+        default = "sudo";
+        description = ''
+          Which privilege escalation tool to use. "sudo" keeps nixos' default;
+          "sudo-rs" is the memory-safe rewrite; "run0" is systemd's, which
+          needs no setuid binary at all (it asks polkit, and the command runs
+          as a transient unit). sudo/sudo-rs are restricted to wheel either way.
+          Ignored when noSetuidWrappers is on.
+        '';
+      };
       # appliance-only knobs. they're great on a kiosk, router or headless
       # server and will lock you out of (or break) a desktop, so they never
       # follow pyria.enable.

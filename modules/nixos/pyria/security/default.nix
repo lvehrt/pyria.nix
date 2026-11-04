@@ -9,5 +9,6 @@
     ./audit.nix
     ./appliance.nix
     ./system.nix
+    ./escalation.nix
   ];
 }
