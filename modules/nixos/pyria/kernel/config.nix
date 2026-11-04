@@ -29,6 +29,9 @@ let
     "random.trust_cpu=off"
     "random.trust_bootloader=off"
     "oops=panic"
+    # no writes to a block device while it's mounted (except by the fs
+    # itself): blocks a class of fs-corruption exploits via the raw device
+    "bdev_allow_write_mounted=0"
 
     # hardware hardening
     # vendor-neutral: iommu=force turns the iommu on for both vendors (amd's
@@ -50,6 +53,9 @@ let
     "mds=full"
     "slab_debug=ZP"
   ]
+  ++ lib.optionals cfg.disableIa32 [
+    "ia32_emulation=0"
+  ]
   ++ lib.optionals fortress [
     "slab_debug=FZP"
     "mds=full,nosmt"
@@ -67,6 +73,12 @@ let
     # the old core_pattern pipe, and systemd-coredump owns that sysctl.
     "kernel.printk" = "3 3 3 3";
     "kernel.sysrq" = 4;
+    # oops=panic already panics on the first oops; these catch the softer
+    # path, an exploit that brute-forces through repeated WARN()s or oopses
+    # in a context that doesn't panic. 100 is far above what a healthy
+    # machine ever logs.
+    "kernel.warn_limit" = 100;
+    "kernel.oops_limit" = 100;
     # 1 = io_uring restricted to CAP_SYS_ADMIN / io_uring_group members.
     # ("kernel.io_uring" is not a real sysctl; io_uring_disabled is the knob.)
     "kernel.io_uring_disabled" = 1;

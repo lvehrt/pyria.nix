@@ -52,6 +52,17 @@
           it again at runtime) and the nix build sandbox has to be disabled.
         '';
       };
+      disableIa32 = lib.mkOption {
+        type = lib.types.bool;
+        default = config.pyria.kernel.config == "fortress";
+        defaultText = lib.literalExpression ''config.pyria.kernel.config == "fortress"'';
+        description = ''
+          Boot with ia32_emulation=0, removing the 32-bit syscall entry points
+          (a recurring source of kernel bugs). Breaks every 32-bit binary:
+          Steam's client, most of Proton/Wine's 32-bit side, old games.
+          Off unless running "fortress".
+        '';
+      };
     };
     security = {
       enable = lib.mkOption {
