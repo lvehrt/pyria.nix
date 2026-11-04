@@ -289,8 +289,15 @@ there's no extra umask option. each step roughly doubles hashing time, slowing
 offline cracking of a leaked `/etc/shadow`. it only applies to passwords set
 with `passwd`/`chpasswd`, not `users.users.*.hashedPassword`.
 - **d-bus apparmor mediation** (`services.dbus.apparmor = "enabled"` when
-apparmor is on). profiles can now restrict who a program talks to on the bus,
-not just which files it opens.
+apparmor is on and the bus is dbus-daemon). profiles can now restrict who a
+program talks to on the bus, not just which files it opens. under dbus-broker
+(`services.dbus.implementation = "broker"`, the nixos default and what
+`noSetuidWrappers` selects) this is impossible: nixpkgs builds broker without its `apparmor` meson
+option (off by default upstream) and without libapparmor, so pyria leaves the
+setting alone and warns that bus mediation is lost. on a default system that
+means the warning shows up: set `services.dbus.implementation = "dbus"` to
+trade broker for mediation, or `pyria.security.apparmor.dbusWarning = false` to
+accept the loss.
 - **wheel-only sudo** (`security.sudo.execWheelOnly`). non-wheel users can't
 execute sudo at all, so bugs in its argument parsing ("baron samedit",
 cve-2021-3156) are out of their reach. `pyria.security.escalation` picks
@@ -317,7 +324,8 @@ machines:
 - `pyria.security.lockKernelModules` - `modules_disabled=1` once boot settles.
   hardware plugged in later only works if its driver is in `boot.kernelModules`.
 - `pyria.security.noSetuidWrappers` - zero setuid/setgid binaries (no sudo, su,
-  passwd, ping, fusermount, ...) and dbus-broker instead of dbus-daemon. only
+  passwd, ping, fusermount, ...) and dbus-broker instead of dbus-daemon (which
+  costs apparmor d-bus mediation, see above). only
   for machines administered as root over a separate channel such as
   tailscale ssh; anywhere else it locks you out. `escalation` is ignored here.
 - `pyria.security.usbguard` - usb default-deny against badusb / rubber-ducky

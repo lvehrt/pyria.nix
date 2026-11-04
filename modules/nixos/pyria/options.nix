@@ -116,6 +116,14 @@
           default = config.pyria.security.apparmor.enable;
           description = "Use stricter AppArmor settings";
         };
+        dbusWarning = lib.mkOption {
+          type = lib.types.bool;
+          default = true;
+          description = ''
+            Warn when apparmor is on but the d-bus bus is dbus-broker, which
+            nixpkgs builds without apparmor mediation.
+          '';
+        };
       };
       audit = {
         enable = lib.mkOption {
