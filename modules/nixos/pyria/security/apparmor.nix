@@ -30,6 +30,10 @@ in
     (lib.optionalAttrs hasModule {
       security.apparmor.apparmor-d.enable = lib.mkDefault (cfg.enable && cfg.apparmorD);
     })
+    (lib.mkIf (cfg.enable && cfg.restrictUnconfined) {
+      # upstream (not an ubuntu patch), but only present when apparmor is in lsm=
+      boot.kernel.sysctl."kernel.apparmor_restrict_unprivileged_unconfined" = lib.mkDefault 1;
+    })
     (lib.mkIf (cfg.enable && cfg.dbusMediation) {
       # only dbus-daemon can mediate: nixpkgs builds dbus-broker without its
       # apparmor meson option (off upstream) and without libapparmor

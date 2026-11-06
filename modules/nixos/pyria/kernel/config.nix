@@ -124,11 +124,12 @@ let
     "vm.swappiness" = 1;
     "dev.tty.ldisc_autoload" = 0;
   };
-  # the old apparmor-gated userns setup (unprivileged_userns_clone +
-  # apparmor_restrict_unprivileged_userns/_unconfined) was a no-op: those
-  # sysctls only exist on debian/linux-hardened and ubuntu kernels, not on
-  # the mainline kernels nixos ships, so userns stayed fully open. userns
-  # is now controlled by pyria.kernel.userNamespaces instead.
+  # the old apparmor-gated userns setup was a no-op on nixos kernels:
+  # unprivileged_userns_clone is debian/linux-hardened only, and
+  # apparmor_restrict_unprivileged_userns is an ubuntu patch, so userns stayed
+  # fully open. userns is now pyria.kernel.userNamespaces. the third knob,
+  # apparmor_restrict_unprivileged_unconfined, is upstream but only exists
+  # while apparmor is an active LSM; see pyria.security.apparmor.restrictUnconfined.
   fortressConfig = lib.optionalAttrs fortress {
     "kernel.yama.ptrace_scope" = 3;
   };

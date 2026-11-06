@@ -185,10 +185,21 @@ oopses that don't panic. a healthy machine never gets near 100.
 pyria used to gate user namespaces per-application with
 `kernel.unprivileged_userns_clone=1` plus
 `kernel.apparmor_restrict_unprivileged_userns=1` /
-`kernel.apparmor_restrict_unprivileged_unconfined=1`. none of those exist on the
-kernels nixos ships: the first is a debian/linux-hardened patch, the other two
-are an ubuntu kernel patch. the kernel ignored them and userns stayed fully
-open (`user.max_user_namespaces` at its default, ~95k on a typical desktop).
+`kernel.apparmor_restrict_unprivileged_unconfined=1`. the first two don't exist
+on the kernels nixos ships: `unprivileged_userns_clone` is a
+debian/linux-hardened patch, and `apparmor_restrict_unprivileged_userns` (the
+global "unconfined can't create user namespaces" switch) is still an ubuntu-only
+patch. the kernel ignored them and userns stayed fully open
+(`user.max_user_namespaces` at its default, ~95k on a typical desktop).
+
+the third is upstream, along with per-profile `userns` rules, but it only
+registers while apparmor is an active LSM, which is why it looked missing on a
+box booted without apparmor in `lsm=`. it's kept as
+`pyria.security.apparmor.restrictUnconfined` (on with apparmor): unprivileged
+unconfined processes can't `aa-exec`/`change_profile` into a more permissive
+profile. the mainline route to ubuntu's global userns restriction is a bpf lsm
+program on the `userns_create` hook that allows only listed executables, which
+is on stronghold's roadmap.
 
 now it's an honest on/off switch backed by `security.allowUserNamespaces`:
 on for `"common"`, off for `"fortress"`. off means
@@ -340,6 +351,10 @@ it on moves the system bus to dbus-daemon with `services.dbus.apparmor =
 d-bus rules worth enforcing yet, broker is what nixos tests against, switching
 the bus implementation takes a reboot, and dbus-daemon's setuid launch helper
 can't coexist with `noSetuidWrappers` (an assertion).
+- **apparmor unconfined restriction** (`pyria.security.apparmor.restrictUnconfined`,
+on with apparmor). sets the upstream `kernel.apparmor_restrict_unprivileged_unconfined=1`,
+so unprivileged unconfined processes can't switch into another profile with
+`aa-exec`/`change_profile`. turn it off if users rely on `aa-exec`.
 - **sudo-rs, wheel-only** (`pyria.security.escalation`, default `"sudo-rs"`).
 the memory-safe rewrite, and non-wheel users can't execute it at all, so bugs in
 argument parsing ("baron samedit", cve-2021-3156 in the original) are out of

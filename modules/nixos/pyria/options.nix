@@ -201,6 +201,21 @@
             it live). Turn it on once the loaded policy has dbus rules.
           '';
         };
+        restrictUnconfined = lib.mkOption {
+          type = lib.types.bool;
+          default = config.pyria.security.apparmor.enable;
+          defaultText = lib.literalExpression "config.pyria.security.apparmor.enable";
+          description = ''
+            Set kernel.apparmor_restrict_unprivileged_unconfined=1: unprivileged
+            unconfined processes can't change_profile/aa-exec into other
+            profiles, so they can't hop into a more permissive profile (for
+            example one allowed to create user namespaces). Upstream since
+            6.x; the sysctl only registers when apparmor is an active LSM.
+
+            Turn it off if unprivileged users rely on aa-exec, or a sandbox
+            launcher switches profiles from an unconfined parent.
+          '';
+        };
       };
       audit = {
         enable = lib.mkOption {
