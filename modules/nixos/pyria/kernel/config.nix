@@ -1,12 +1,15 @@
 { config, lib, ... }:
 
 let
+  cfg = config.pyria.kernel;
+  fortress = cfg.config == "fortress";
   kernelParams = [
     # memory hardening
     "init_on_alloc=1"
     "init_on_free=1"
     "slab_nomerge"
     "randomize_kstack_offset=on"
+    # amd sme; ignored on intel
     "mem_encrypt=on"
     "efi=disable_early_pci_dma"
     "page_alloc.shuffle=1"
@@ -18,48 +21,65 @@ let
 
 
     # kernel hardening
-    "lockdown=confidentiality"
+    # also blocks hibernation, kexec and unsigned modules even for root.
+    # eacCompat drops to integrity, see kernel/eac.nix
+    (if cfg.eacCompat then "lockdown=integrity" else "lockdown=confidentiality")
     "vsyscall=none"
     "debugfs=off"
     "module.sig_enforce"
     "random.trust_cpu=off"
     "random.trust_bootloader=off"
     "oops=panic"
+    # no writes to a block device while it's mounted (except by the fs
+    # itself): blocks a class of fs-corruption exploits via the raw device
+    "bdev_allow_write_mounted=0"
 
     # hardware hardening
-    "amd_iommu=on"
+    # vendor-neutral: iommu=force turns the iommu on for both vendors (amd's
+    # is on by default anyway; "amd_iommu=on" isn't a value it accepts), and
+    # intel_iommu=on covers kernels built without INTEL_IOMMU_DEFAULT_ON
+    "iommu=force"
+    "intel_iommu=on"
     "iommu.strict=1"
     "iommu.passthrough=0"
-    "pti=on"
     "spectre_v2=on"
 
-    # userspace executable hardening
-    "ima_appraise=enforce"
-    "ima_appraise_tcb"
-    "ima_hash=sha256"
+    # ima_appraise=enforce / ima_appraise_tcb / ima_hash used to live here.
+    # they did nothing: nixpkgs builds with IMA but without IMA_APPRAISE, and
+    # the nix store can't carry the security.ima xattrs appraisal reads. the
+    # nix-shaped equivalent is IPE (built into nixpkgs kernels since 6.12)
+    # enforcing dm-verity, see the readme.
   ]
-  ++ lib.optionals (config.pyria.kernel.config != "fortress") [
+  ++ lib.optionals (!fortress) [
     "mds=full"
     "slab_debug=ZP"
   ]
-  ++ lib.optionals (config.pyria.kernel.config == "fortress") [
+  ++ lib.optionals cfg.disableIa32 [
+    "ia32_emulation=0"
+  ]
+  ++ lib.optionals fortress [
     "slab_debug=FZP"
     "mds=full,nosmt"
     "l1tf=full,nosmt"
-    "nosmt"
-  ]
-  ++ lib.optionals config.pyria.security.apparmor.enable [
-    "apparmor=1"
   ];
+  # apparmor=1 used to be appended here; the nixos apparmor module already
+  # adds it and puts apparmor into security.lsm (-> lsm=), which is what
+  # actually gets it stacked.
   commonConfig = {
     "kernel.kptr_restrict" = 2;
     "kernel.dmesg_restrict" = 1;
     "kernel.randomize_va_space" = 2;
-    "kernel.kexec_load_disabled" = 1;
-    "kernel.core_pattern" = "|/bin/false";
+    # kexec_load_disabled comes from security.protectKernelImage below, and
+    # core dumps are handled by systemd.coredump: nixos has no /bin/false for
+    # the old core_pattern pipe, and systemd-coredump owns that sysctl.
     "kernel.printk" = "3 3 3 3";
     "kernel.sysrq" = 4;
-    "kernel.unprivileged_userns_clone" = 0;
+    # oops=panic already panics on the first oops; these catch the softer
+    # path, an exploit that brute-forces through repeated WARN()s or oopses
+    # in a context that doesn't panic. 100 is far above what a healthy
+    # machine ever logs.
+    "kernel.warn_limit" = 100;
+    "kernel.oops_limit" = 100;
     # 1 = io_uring restricted to CAP_SYS_ADMIN / io_uring_group members.
     # ("kernel.io_uring" is not a real sysctl; io_uring_disabled is the knob.)
     "kernel.io_uring_disabled" = 1;
@@ -104,45 +124,55 @@ let
     "vm.swappiness" = 1;
     "dev.tty.ldisc_autoload" = 0;
   };
-  apparmorConfig = lib.optionalAttrs config.pyria.security.apparmor.enable {
-    # userns enabled at kernel level but apparmor gates per-application.
-    # unprivileged_userns_clone=1 allows creation,
-    # apparmor_restrict_unprivileged_userns=1 requires an apparmor profile
-    # to explicitly grant userns before it succeeds.
-
-    "kernel.unprivileged_userns_clone" = 1;
-    "kernel.apparmor_restrict_unprivileged_userns" = 1;
-    "kernel.apparmor_restrict_unprivileged_unconfined" = 1;
-  };
-  # fortress merges last: its "no exceptions" overrides win over the
-  # apparmor-gated userns/ptrace settings.
-  fortressConfig = lib.optionalAttrs (config.pyria.kernel.config == "fortress") {
+  # the old apparmor-gated userns setup was a no-op on nixos kernels:
+  # unprivileged_userns_clone is debian/linux-hardened only, and
+  # apparmor_restrict_unprivileged_userns is an ubuntu patch, so userns stayed
+  # fully open. userns is now pyria.kernel.userNamespaces. the third knob,
+  # apparmor_restrict_unprivileged_unconfined, is upstream but only exists
+  # while apparmor is an active LSM; see pyria.security.apparmor.restrictUnconfined.
+  fortressConfig = lib.optionalAttrs fortress {
     "kernel.yama.ptrace_scope" = 3;
-    "kernel.unprivileged_userns_clone" = 0;
   };
-  sysctl = commonConfig // apparmorConfig // fortressConfig;
-
+  sysctl = commonConfig // fortressConfig;
 
 in {
-  boot.kernelParams = lib.mkIf config.pyria.kernel.enable kernelParams;
-  boot.kernel.sysctl = lib.mkIf config.pyria.kernel.enable sysctl;
+  config = lib.mkIf cfg.enable {
+    boot.kernelParams = kernelParams;
+    boot.kernel.sysctl = sysctl;
 
-  # IPv6 privacy extensions. "default" is the enum value that maps to
-  # use_tempaddr = 2 (generate temporary addresses AND prefer them as source);
-  # "enabled" is only 1, which generates but does not prefer them.
-  networking.tempAddresses = lib.mkIf config.pyria.kernel.enable (lib.mkDefault "default");
-  boot.blacklistedKernelModules = lib.mkIf config.pyria.kernel.enable  [
-    "dccp" "sctp" "rds" "tipc"
-    "n-hdlc" "ax25" "netrom" "x25"
-    "rose" "decnet" "econet" "af_802154"
-    "ipx" "appletalk" "atm" "can"
-    # good lord there are lots of zerodays these days
-    "rxrpc" "algif_aead" "rds" "rds_tcp"
-    # these are technically for protocol encryption but they're so 
-    # vulnerable and neither mullvad nor tailscale use them, and if
-    # you're using something that does, you should probably be using
-    # something else.
-    "esp4" "esp6" 
-  ];
-  boot.initrd.kernelModules = lib.mkIf config.pyria.kernel.enable [ "jitterentropy_rng" ];
+    # nixos-native switches, so their assertions and side effects come along
+    security.protectKernelImage = true; # kexec_load_disabled + nohibernate
+    security.forcePageTableIsolation = true; # pti=on
+    # fortress only: nosmt halves usable threads, see readme
+    security.allowSimultaneousMultithreading = !fortress;
+
+    # off = user.max_user_namespaces=0. the nix build sandbox needs userns,
+    # see pyria.nix.localBuilds (security/nix.nix) for what happens instead
+    security.allowUserNamespaces = cfg.userNamespaces;
+
+    # no core dumps anywhere: they can hold keys, tokens, decrypted data
+    systemd.coredump.settings.Coredump = {
+      Storage = "none";
+      ProcessSizeMax = 0;
+    };
+
+    # IPv6 privacy extensions. "default" is the enum value that maps to
+    # use_tempaddr = 2 (generate temporary addresses AND prefer them as source);
+    # "enabled" is only 1, which generates but does not prefer them.
+    networking.tempAddresses = lib.mkDefault "default";
+    boot.blacklistedKernelModules = [
+      "dccp" "sctp" "rds" "tipc"
+      "n-hdlc" "ax25" "netrom" "x25"
+      "rose" "decnet" "econet" "af_802154"
+      "ipx" "appletalk" "atm" "can"
+      # good lord there are lots of zerodays these days
+      "rxrpc" "algif_aead" "rds" "rds_tcp"
+      # these are technically for protocol encryption but they're so 
+      # vulnerable and neither mullvad nor tailscale use them, and if
+      # you're using something that does, you should probably be using
+      # something else.
+      "esp4" "esp6" 
+    ];
+    boot.initrd.kernelModules = [ "jitterentropy_rng" ];
+  };
 }
