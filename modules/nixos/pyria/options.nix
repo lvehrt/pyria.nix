@@ -82,6 +82,18 @@
           Off unless running "fortress".
         '';
       };
+      amd.sme = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Enables mem_encrypt=on on AMD CPUs. This breaks cards and drivers 
+          that rely on DMA and don't understand it, notably `amdgpu`, as soon
+          as SMEE is enabled in the BIOS.
+
+          **This option breaks amdgpu. Enable TSME in your BIOS instead of 
+          this if you can.**
+        '';
+      };
     };
     nix.localBuilds = lib.mkOption {
       type = lib.types.enum [ "sandboxed" "unsandboxed" "none" ];

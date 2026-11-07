@@ -9,8 +9,6 @@ let
     "init_on_free=1"
     "slab_nomerge"
     "randomize_kstack_offset=on"
-    # amd sme; ignored on intel
-    "mem_encrypt=on"
     "efi=disable_early_pci_dma"
     "page_alloc.shuffle=1"
     "kvm.nx_huge_pages=force"
@@ -61,6 +59,8 @@ let
     "slab_debug=FZP"
     "mds=full,nosmt"
     "l1tf=full,nosmt"
+  ] ++ lib.optionals cfg.amd.sme [
+    "mem_encrypt=on"
   ];
   # apparmor=1 used to be appended here; the nixos apparmor module already
   # adds it and puts apparmor into security.lsm (-> lsm=), which is what
