@@ -5,5 +5,6 @@
     ./options.nix
     ./secureboot.nix
     ./luks.nix
+    ./eac.nix
   ];
 }

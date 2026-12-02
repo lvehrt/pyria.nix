@@ -27,18 +27,22 @@
         default = false;
         example = true;
         description = ''
-          (BETA) Relax only what kernel-aware anti-cheat (Easy Anti-Cheat v2)
-          and Steam/Proton need, and keep everything else:
-          - lockdown=integrity instead of confidentiality. integrity still
-            blocks unsigned modules, /dev/mem, kexec and hibernation;
-            confidentiality additionally hides kernel memory from bpf/kprobe/
-            perf/tracefs readers, which is what an anti-cheat inspecting the
-            running system needs.
+          (BETA) Make this configuration meet Easy Anti-Cheat Linux v2's
+          requirements, relaxing only what it and Steam/Proton need:
+          - Fedora's signed kernel and modules (pkgs/fedora-eac) instead of
+            a nixpkgs kernel: EAC v2 requires a kernel signed by a well-known
+            key. No out-of-tree modules (nvidia included), no kernel patches.
+          - lockdown=integrity instead of confidentiality, set explicitly as
+            EAC v2 requires. integrity still blocks unsigned modules,
+            /dev/mem, kexec and hibernation.
+          - no AppArmor: Fedora's kernel is built without it. landlock, yama,
+            lockdown and the bpf lsm stay.
           - no hardened_malloc preload (an LD_PRELOAD'd allocator in every
             game process breaks some games and looks like injection).
           - user namespaces and 32-bit syscalls stay on (pressure-vessel and
             the Steam client need them), even under "fortress".
-          EAC v2's exact requirements aren't published; see kernel/eac.nix.
+          Booting it through a chain EAC accepts is pyria.boot.eac's job (a
+          separate "eac" specialisation entry). See kernel/eac.nix.
         '';
       };
       flavor = lib.mkOption {
@@ -209,8 +213,14 @@
       apparmor = {
         enable = lib.mkOption {
           type = lib.types.bool;
-          default = config.pyria.security.enable;
-          description = "Use an experimental AppArmor + apparmor.d patch built for Nix support (WIP)";
+          # fedora's kernel (eacCompat) is built without apparmor
+          default = config.pyria.security.enable && !config.pyria.kernel.eacCompat;
+          defaultText = lib.literalExpression "config.pyria.security.enable && !config.pyria.kernel.eacCompat";
+          description = ''
+            Use an experimental AppArmor + apparmor.d patch built for Nix
+            support (WIP). Off under pyria.kernel.eacCompat, whose Fedora
+            kernel doesn't build AppArmor.
+          '';
         };
         strict = lib.mkOption {
           type = lib.types.bool;

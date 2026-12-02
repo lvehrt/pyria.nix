@@ -16,6 +16,15 @@
     pyria.boot.enable = true;
     pyria.boot.luks.enable = true;
   };
+  # the eac specialisation next to lanzaboote, under a main configuration
+  # that turns on everything the eac entry has to drop
+  boot-eac = {
+    pyria.boot.enable = true;
+    pyria.boot.eac.enable = true;
+    pyria.kernel.config = "fortress";
+    pyria.nix.localBuilds = "none";
+    pyria.security.allocator.enable = true;
+  };
   optins = {
     pyria.kernel.disableIa32 = true;
     pyria.security.lockKernelModules = true;

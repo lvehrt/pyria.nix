@@ -244,21 +244,50 @@ password (`pyria.nix.warnTrustedUsers = false` silences it).
 
 #### anti-cheat: `pyria.kernel.eacCompat` (beta)
 
-relaxes only what kernel-aware anti-cheat and steam/proton need:
+makes a configuration meet easy anti-cheat linux v2's requirements, relaxing
+only what it and steam/proton need. to get a boot entry that runs it, use
+`pyria.boot.eac` (page 3), which wraps this in an `eac` specialisation.
 
+epic's list ("awesome gaming on linux without cheating", 2026-10-14), and
+where each one is covered:
+
+| eac v2 requires | how |
+|---|---|
+| kernel + modules signed by a well-known key | fedora's signed kernel and modules, `pkgs/fedora-eac` |
+| tpm 2.0 enabled | firmware; `CONFIG_TCG_TPM` asserted |
+| secure boot, well-known keys for this boot | fedora shim -> grub -> kernel, `pyria.boot.eac` |
+| measured boot | fedora's grub measures kernel, initrd, cmdline |
+| iommu on, passthrough off | `iommu=force iommu.passthrough=0` (always on) |
+| lockdown integrity, set explicitly | `lockdown=integrity` instead of `confidentiality` |
+| kexec explicitly disabled | `security.protectKernelImage` (always on) |
+| bpf lsm loaded and active | `bpf` in `lsm=` (nixos default), asserted |
+
+what changes against the normal configuration:
+
+- **fedora's kernel instead of a nixpkgs one.** it's unpacked from koji's rpms
+  and never modified (no stripping, no `rebuildImage`), so the signature
+  fedora's build put on vmlinuz and every `.ko` survives. no
+  `boot.extraModulePackages`, no `boot.kernelPatches`, no nvidia: none of them
+  can be fedora-signed.
+- **no apparmor.** fedora's kernel is built without it
+  (`# CONFIG_SECURITY_APPARMOR is not set`); `pyria.security.apparmor`
+  defaults to off and turning `security.apparmor` on is an assertion.
+  landlock, yama, lockdown and bpf stay.
 - `lockdown=integrity` instead of `confidentiality`. integrity still blocks
-  unsigned modules, `/dev/mem`, kexec and hibernation; confidentiality also
-  hides kernel memory from bpf, kprobes, perf and tracefs readers, which an
-  anti-cheat inspecting the running system needs.
+  unsigned modules, `/dev/mem`, kexec and hibernation.
 - no hardened_malloc preload (it lands in every game process).
 - user namespaces and 32-bit syscalls stay on even under `"fortress"`
   (pressure-vessel and the steam client need them).
 
 setting `userNamespaces = false`, `disableIa32 = true` or the hardened allocator
-together with it is an assertion. epic hasn't published what eac v2 checks on
-linux, so treat the lockdown level as the working assumption it is.
-`kernel/fedora.nix` holds the (empty) idea of booting a distro-signed
-shim + kernel for anti-cheat that attests the boot chain.
+together with it is an assertion.
+
+fedora's kernel config is committed as `pkgs/fedora-eac/kernel.config`: nixos
+reads kernel config at eval time, and the build refuses to finish if the
+committed copy doesn't match the pinned rpm. **kernel security updates no
+longer come from nixpkgs here**: run `pkgs/fedora-eac/update.sh` about weekly
+(it pins the newest kernel, shim and grub2 from `f<release>-updates` and
+refreshes the config), review the config diff, rebuild.
 
 *network-specific sysctl params, these often apply to both ipv4 and ipv6*
 - `tcp_rfc1337=1` - protects against TIME-WAIT assassination attacks.
@@ -535,7 +564,52 @@ it's currently in the works, you can check back soon to see progress!
 
 ## page 3: hardening the boot process and securing data at rest.
 
-future work, not implemented yet:
+### anti-cheat boot entry: `pyria.boot.eac` (beta)
+
+```nix
+pyria.boot.enable = true;      # lanzaboote, your own keys: still the default
+pyria.boot.eac.enable = true;  # + specialisation.eac and a "Pyria EAC" entry
+# anything only the gaming boot needs merges into the same specialisation
+specialisation.eac.configuration.programs.steam.enable = true;
+```
+
+eac v2 only checks the keys that verified *the boot it runs in*, so your own
+keys keep booting everything else. the `eac` specialisation gets
+`pyria.kernel.eacCompat` (and forces userns on, ia32 on, allocator off,
+apparmor off, whatever the main configuration chose), and after lanzaboote's
+installer runs, pyria installs a second chain on the esp:
+
+```
+firmware -> \EFI\fedora\shimx64.efi   (microsoft uefi ca)
+         -> \EFI\fedora\grubx64.efi   (fedora secure boot ca)
+         -> \EFI\pyria-eac\*-bzImage  (fedora secure boot ca)
+          + \EFI\pyria-eac\*-initrd   (nixos, unsigned, measured into pcr 9)
+```
+
+with one grub entry per generation (newest `configurationLimit`, default 3)
+and a "Pyria EAC" firmware boot entry that's never added to BootOrder. pick it
+in the firmware boot menu, or run `pyria-reboot-eac` (sets BootNext, reboots).
+chainloading it from systemd-boot would put your own key into the chain, so
+there's deliberately no such entry. lanzaboote still adds its own entry for
+the specialisation; that one is signed by your key and won't satisfy eac.
+
+before it works:
+
+- **the microsoft uefi ca must be in db** (`sbctl enroll-keys --microsoft`),
+  or the firmware won't load shim.
+- **never enroll a machine owner key.** eac v2 requires every enrolled mok to
+  be well-known, whichever entry you boot; your own keys belong in db.
+  `mokutil --list-enrolled` should print nothing.
+- tpm 2.0 and the iommu enabled in firmware.
+
+to check a boot: `mokutil --sb-state`, `cat /sys/kernel/security/lockdown`
+(`[integrity]`), `cat /sys/kernel/security/lsm` (has `bpf`), and the event log
+(`tpm2_eventlog /sys/kernel/security/tpm0/binary_bios_measurements`) showing
+shim, grub and the kernel. a failed check gets an error from eac, not a ban.
+
+### future work
+
+not implemented yet:
 
 - **systemd-pcrlock / signed pcr policies** so tpm-bound luks survives
 legitimate firmware and kernel updates instead of needing re-enrollment.
@@ -555,7 +629,8 @@ evaluates every profile in `tests/profiles.nix`, checks that each config in
 `tests/must-fail.nix` is refused by an assertion and each in
 `tests/must-fail-build.nix` fails its build check, and with `--vm` boots the
 defaults, fortress and eacCompat profiles in qemu and checks the running
-kernel: cmdline, lockdown level, active lsms, sysctls, userns, audit rules,
+kernel (for eacCompat: that it's fedora's, that its signed modules load
+without tainting it, and that apparmor is absent): cmdline, lockdown level, active lsms, sysctls, userns, audit rules,
 nix daemon settings, the escalation tool, dns over tls and that a blocked
 module can't be loaded. a fourth vm, `userspace`, boots the opt-ins a desktop
 can live with and checks hidepid, the noexec mounts, locked audit rules, the

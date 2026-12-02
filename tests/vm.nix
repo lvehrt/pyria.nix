@@ -42,14 +42,14 @@ let
     def as_alice(m, cmd):
         return f"runuser -u alice -- sh -c {shlex.quote(cmd)}"
 
-    def check_common(m):
+    def check_common(m, apparmor=True):
         m.wait_for_unit("multi-user.target")
         cl = cmdline(m)
         for p in ["init_on_free=1", "slab_nomerge", "module.sig_enforce", "iommu=force",
                   "bdev_allow_write_mounted=0", "vsyscall=none", "debugfs=off", "pti=on"]:
             assert p in cl, f"{m.name}: {p} missing from cmdline"
         lsms = m.succeed("cat /sys/kernel/security/lsm").strip().split(",")
-        for l in ["lockdown", "yama", "landlock", "apparmor", "bpf"]:
+        for l in ["lockdown", "yama", "landlock", "bpf"] + (["apparmor"] if apparmor else []):
             assert l in lsms, f"{m.name}: lsm {l} not active ({lsms})"
         expect_sysctl(m, "kernel.kptr_restrict", 2)
         expect_sysctl(m, "kernel.dmesg_restrict", 1)
@@ -87,7 +87,9 @@ let
         m.succeed("systemd-analyze cat-config systemd/coredump.conf | grep -q '^Storage=none'")
   '';
 
-  test =
+  # apparmor = false for kernels built without it (fedora's, under eacCompat)
+  testWith =
+    { apparmor ? true }:
     name: profile: script:
     pkgs.testers.runNixOSTest {
       name = "pyria-${name}";
@@ -97,9 +99,10 @@ let
       testScript = common + ''
         start_all()
         m = machine
-        check_common(m)
+        check_common(m, apparmor=${if apparmor then "True" else "False"})
       '' + script;
     };
+  test = testWith { };
 in
 {
   defaults = test "defaults" profiles.defaults ''
@@ -129,7 +132,16 @@ in
     assert "arch=b32" not in m.succeed("auditctl -l")
   '';
 
-  eac = test "eac" profiles.eac ''
+  eac = testWith { apparmor = false; } "eac" profiles.eac ''
+    # fedora's signed kernel, and its modules load under module.sig_enforce
+    # (so their signatures survived unpacking) without tainting it
+    assert m.succeed("uname -r").strip().endswith(".fc45.x86_64"), m.succeed("uname -r")
+    m.succeed("modprobe dummy && test -d /sys/module/dummy")
+    expect_sysctl(m, "kernel.tainted", 0)
+    assert "lockdown=integrity" in cmdline(m)
+    assert "iommu.passthrough=0" in cmdline(m)
+    lsms = m.succeed("cat /sys/kernel/security/lsm").strip().split(",")
+    assert "apparmor" not in lsms, lsms
     assert lockdown(m) == "integrity", lockdown(m)
     assert "ia32_emulation=0" not in cmdline(m)
     m.succeed(as_alice(m, "unshare -U true"))

@@ -7,7 +7,14 @@ let
     inherit (config.system) modulesTree;
   };
   kernelPath = "${finalKernel}/${target}";
-  enable = config.pyria.kernel.enable && kernelPackages ? rebuildImage;
+  # linuxPackagesFor defines rebuildImage for every kernel, prebuilt ones
+  # too. rebuilding fedora's image (pyria.kernel.eacCompat) would replace its
+  # signed vmlinuz with an unsigned one, and its builtin keyring already
+  # holds the key its modules are signed with.
+  enable =
+    config.pyria.kernel.enable
+    && kernelPackages ? rebuildImage
+    && !(kernelPackages.kernel.signedPrebuilt or false);
 in {
   # since 7.3, nixpkgs signs every module with its own kmodigest cert but
   # only embeds those certs into the image via rebuildImage, which nothing

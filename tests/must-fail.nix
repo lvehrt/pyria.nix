@@ -13,6 +13,40 @@
     pyria.kernel.eacCompat = true;
     pyria.security.allocator.enable = true;
   };
+  # fedora's kernel only takes fedora-signed modules
+  eac-extra-modules =
+    { pkgs, ... }:
+    {
+      pyria.kernel.eacCompat = true;
+      boot.extraModulePackages = [ pkgs.hello ];
+    };
+  eac-nvidia = {
+    pyria.kernel.eacCompat = true;
+    services.xserver.videoDrivers = [ "nvidia" ];
+    # nixpkgs' nvidia module errors at eval without it, before any assertion
+    hardware.nvidia.open = false;
+  };
+  # fedora's kernel has no apparmor to enable
+  eac-apparmor = {
+    pyria.kernel.eacCompat = true;
+    security.apparmor.enable = true;
+  };
+  eac-no-bpf-lsm =
+    { lib, ... }:
+    {
+      pyria.kernel.eacCompat = true;
+      security.lsm = lib.mkForce [ "landlock" "yama" ];
+    };
+  boot-eac-no-secureboot = {
+    pyria.boot.enable = true;
+    pyria.boot.secureboot.enable = false;
+    pyria.boot.eac.enable = true;
+  };
+  boot-eac-initrd-secrets = {
+    pyria.boot.enable = true;
+    pyria.boot.eac.enable = true;
+    specialisation.eac.configuration.boot.initrd.secrets."/etc/key" = null;
+  };
   shim-without-run0 = {
     pyria.security.sudoShim.enable = true;
   };
