@@ -23,6 +23,10 @@
     pyria.security.usbguard = true;
     pyria.security.immutableEtc = true;
     pyria.security.swap.zram = true;
+    pyria.security.hidepid = true;
+    pyria.security.noexec.shm = true;
+    pyria.security.noexec.tmp = true;
+    pyria.security.audit.immutable = true;
     pyria.security.escalation = "run0";
     pyria.services.chronyd.harden = true;
     pyria.services.chronyd.maxExposure = 3.5;
@@ -34,6 +38,34 @@
   dbus-mediation = {
     pyria.security.apparmor.dbusMediation = true;
   };
+  allocator-exempt =
+    { pkgs, ... }:
+    {
+      pyria.security.allocator.exempt = [ pkgs.hello ];
+    };
+  # importing pyria must not get in the way of a system's own apparmor setup
+  own-apparmor = {
+    pyria.security.apparmor.enable = false;
+    security.apparmor.enable = true;
+  };
+  sshd = {
+    services.openssh.enable = true;
+  };
+  # the opt-ins a desktop can live with, booted by the "userspace" vm test
+  userspace =
+    { pkgs, ... }:
+    {
+      pyria.security.hidepid = true;
+      pyria.security.noexec.shm = true;
+      pyria.security.noexec.tmp = true;
+      pyria.security.audit.immutable = true;
+      pyria.security.allocator.exempt = [
+        # prints how many of its own mappings come from hardened_malloc
+        (pkgs.writeShellScriptBin "malloc-probe" "${pkgs.gnugrep}/bin/grep -c hardened_malloc /proc/self/maps")
+      ];
+      services.openssh.enable = true;
+      security.polkit.enable = true;
+    };
   fortress-nobuild = {
     pyria.kernel.config = "fortress";
     pyria.nix.localBuilds = "none";

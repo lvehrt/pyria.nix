@@ -82,6 +82,33 @@
           Off unless running "fortress".
         '';
       };
+      blockedModules = lib.mkOption {
+        type = lib.types.listOf lib.types.str;
+        default = [
+          # protocols that fell out of mainstream use and keep collecting cves
+          "dccp" "sctp" "rds" "rds_tcp" "tipc"
+          "n-hdlc" "ax25" "netrom" "x25"
+          "rose" "decnet" "econet" "af_802154"
+          "ipx" "appletalk" "atm" "can"
+          "rxrpc"
+          # the af_alg aead interface ("copy fail"). its siblings algif_hash
+          # and algif_skcipher are left alone on purpose: iwd, bluez and
+          # cryptsetup's luks2 keyslot handling all use them.
+          "algif_aead"
+          # ipsec esp. neither wireguard-based vpns nor tailscale use it
+          "esp4" "esp6"
+        ];
+        description = ''
+          Kernel modules that can never be loaded: each is blacklisted (no
+          autoload through its aliases) and gets a modprobe `install` line
+          that fails, so an explicit modprobe or a dependency can't bring it
+          in either. Replace the list to drop one you need (for example
+          `can` for automotive work, `sctp` for telecom stacks):
+
+            pyria.kernel.blockedModules =
+              lib.remove "sctp" options.pyria.kernel.blockedModules.default;
+        '';
+      };
       amd.sme = lib.mkOption {
         type = lib.types.bool;
         default = false;
@@ -113,6 +140,15 @@
           another machine and copied over (nixos-rebuild --build-host,
           deploy-rs, colmena). The strongest choice for a fortress machine
           that doesn't need to build.
+      '';
+    };
+    nix.warnTrustedUsers = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Warn at build time when nix.settings.trusted-users lists anyone but
+        root. A trusted user can make the nix daemon run code as root, so the
+        account is root-equivalent without a password prompt.
       '';
     };
     services = lib.mkOption {
@@ -258,6 +294,18 @@
           default = [];
           description = "Extra audit rules";
         };
+        immutable = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            Lock the audit configuration once it is loaded (`-e 2`). Nobody,
+            root included, can then change or remove rules or turn auditing
+            off until the next boot, so an intruder can't blind the log
+            before acting. The cost: a rebuild that changes audit rules only
+            takes effect after a reboot (the reload fails on `switch`).
+          '';
+        };
       };
       nts = {
         enable = lib.mkOption {
@@ -390,12 +438,87 @@
           roots, /var/lib/nixos must be persisted, or uids get reassigned.
         '';
       };
+      hidepid = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        example = true;
+        description = ''
+          (EXPERIMENTAL) Mount /proc with hidepid=invisible: a user only sees
+          their own processes, so one account can't read another's command
+          lines or even learn what it is running. Members
+          of the `proc` group are exempt; logind, polkit and rtkit are put in
+          it because they have to look at other users' processes.
+
+          Opt-in: systemd doesn't support a system-wide hidepid and anything
+          else that inspects foreign processes (monitoring agents, some
+          desktop portals) needs the `proc` group too. Per-service, the
+          supported route is ProtectProc=invisible, which
+          pyria.services.<name>.harden already sets.
+        '';
+      };
+      noexec = {
+        shm = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            Mount /dev/shm noexec. It is world-writable and already
+            nosuid,nodev; noexec removes it as a place to drop and run a
+            payload. Breaks software that maps executable memory from shm
+            files (some jits and emulators).
+          '';
+        };
+        tmp = lib.mkOption {
+          type = lib.types.bool;
+          default = false;
+          example = true;
+          description = ''
+            Mount a tmpfs on /tmp with nosuid,nodev,noexec (sized by
+            boot.tmp.tmpfsSize). pyria mounts it itself, so boot.tmp.useTmpfs
+            has to stay off. Breaks whatever executes out of /tmp: some
+            installers, appimage extraction, build systems told to use /tmp.
+            nix builds are unaffected (they run under /nix/var/nix/builds).
+          '';
+        };
+      };
+      ssh.harden = lib.mkOption {
+        type = lib.types.bool;
+        default = config.pyria.security.enable;
+        defaultText = lib.literalExpression "config.pyria.security.enable";
+        description = ''
+          Defaults for sshd, applied only where services.openssh is enabled
+          and all overridable: key-only logins (no password or
+          keyboard-interactive authentication), three authentication attempts
+          per connection and a 30 second login window. Make sure an
+          authorized key is in place before deploying this to a machine you
+          reach with a password.
+        '';
+      };
       allocator = {
         enable = lib.mkOption {
           type = lib.types.bool;
           default = config.pyria.security.enable && !config.pyria.kernel.eacCompat;
           defaultText = lib.literalExpression "config.pyria.security.enable && !config.pyria.kernel.eacCompat";
           description = "Replace your system allocator with hardened_malloc";
+        };
+        exempt = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default = [ ];
+          example = lib.literalExpression "[ pkgs.chromium pkgs.signal-desktop ]";
+          description = ''
+            Packages to install with the hardened allocator switched off, for
+            programs that crash or crawl under it (chromium and electron
+            apps, mostly). Each is wrapped so its binaries and .desktop
+            entries start in a mount namespace where the preload file is
+            empty, and the wrapped package is added to
+            environment.systemPackages; don't also install the original.
+
+            The wrapper uses bubblewrap, so it needs user namespaces, and the
+            program runs with no_new_privs (setuid helpers such as sudo don't
+            work from inside it). For packages installed some other way
+            (home-manager, a user profile) the same wrapper is exported as
+            `pyria.lib.exemptFromAllocator pkgs <package>`.
+          '';
         };
       };
     };

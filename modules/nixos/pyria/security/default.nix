@@ -14,5 +14,7 @@
     ./swap.nix
     ./services.nix
     ./nix.nix
+    ./mounts.nix
+    ./ssh.nix
   ];
 }

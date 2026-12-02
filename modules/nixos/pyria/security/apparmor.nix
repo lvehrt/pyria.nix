@@ -6,16 +6,21 @@ let
 in
 {
   config = lib.mkMerge [
-    {
-      security.apparmor.enable = cfg.enable;
+    # only when pyria's apparmor is on: defining security.apparmor.enable =
+    # false here would collide with a system that turns apparmor on itself
+    # and merely imports pyria.
+    (lib.mkIf cfg.enable {
+      security.apparmor.enable = true;
       security.apparmor.killUnconfinedConfinables = cfg.strict;
       # legacy path: the old apparmor.nix overlay's prebuilt profile set
-      security.apparmor.packages = lib.optionals (
-        cfg.enable && !cfg.apparmorD && pkgs ? apparmor-d-nix
-      ) [ pkgs.apparmor-d-nix ];
+      security.apparmor.packages = lib.optionals (!cfg.apparmorD && pkgs ? apparmor-d-nix) [
+        pkgs.apparmor-d-nix
+      ];
+    })
+    {
       assertions = [
         {
-          assertion = cfg.apparmorD -> hasModule;
+          assertion = (cfg.enable && cfg.apparmorD) -> hasModule;
           message = ''
             pyria.security.apparmor.apparmorD needs apparmor.nix's nixos
             module (security.apparmor.apparmor-d). pass an apparmor-nix input

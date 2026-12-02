@@ -1,4 +1,4 @@
-{ config, lib, ... }:
+{ config, lib, pkgs, ... }:
 
 let
   cfg = config.pyria.kernel;
@@ -73,6 +73,9 @@ let
     # core dumps are handled by systemd.coredump: nixos has no /bin/false for
     # the old core_pattern pipe, and systemd-coredump owns that sysctl.
     "kernel.printk" = "3 3 3 3";
+    # a bitmask, not a level: 4 is keyboard control only (SAK, unraw). sync
+    # (16), remount (32), signalling (64), reboot (128) and the memory/register
+    # dumps (8) all stay off.
     "kernel.sysrq" = 4;
     # oops=panic already panics on the first oops; these catch the softer
     # path, an exploit that brute-forces through repeated WARN()s or oopses
@@ -83,7 +86,12 @@ let
     # 1 = io_uring restricted to CAP_SYS_ADMIN / io_uring_group members.
     # ("kernel.io_uring" is not a real sysctl; io_uring_disabled is the knob.)
     "kernel.io_uring_disabled" = 1;
-    "kernel.perf_event_paranoid" = 3;
+    # 2 is the strictest level mainline has: unprivileged users can profile
+    # their own userspace and nothing else. the "3" (no perf at all without
+    # CAP_PERFMON) other guides set is a debian/grsecurity patch; on a nixpkgs
+    # kernel it behaves exactly like 2. kernel-side perf is additionally shut
+    # by lockdown=confidentiality.
+    "kernel.perf_event_paranoid" = 2;
     "kernel.yama.ptrace_scope" = 1;
     "kernel.unprivileged_bpf_disabled" = 1;
     "net.core.bpf_jit_harden" = 2;
@@ -121,7 +129,6 @@ let
     "vm.mmap_rnd_bits" = 32;
     "vm.mmap_rnd_compat_bits" = 16;
     "vm.mmap_min_addr" = 65536;
-    "vm.swappiness" = 1;
     "dev.tty.ldisc_autoload" = 0;
   };
   # the old apparmor-gated userns setup was a no-op on nixos kernels:
@@ -137,8 +144,31 @@ let
 
 in {
   config = lib.mkIf cfg.enable {
+    # the params and sysctls here are x86_64's (ia32_emulation, vsyscall,
+    # intel_iommu, mem_encrypt, 32 bits of mmap entropy). elsewhere the kernel
+    # ignores or rejects some of them without a word, which is the failure
+    # mode this module exists to avoid.
+    assertions = [
+      {
+        assertion = pkgs.stdenv.hostPlatform.isx86_64;
+        message = ''
+          pyria.kernel only supports x86_64 so far (this is
+          ${pkgs.stdenv.hostPlatform.system}): several of its kernel
+          parameters and sysctls don't exist or have other limits on other
+          architectures and would be dropped silently. set
+          pyria.kernel.enable = false to use the rest of pyria.
+        '';
+      }
+    ];
+
     boot.kernelParams = kernelParams;
-    boot.kernel.sysctl = sysctl;
+    boot.kernel.sysctl = sysctl // {
+      # keep anonymous memory off a disk-backed swap for as long as possible:
+      # what gets paged out is keys and decrypted data. zram is the opposite
+      # case, swap that never leaves ram and is cheaper than dropping page
+      # cache, so there the kernel should reach for it early.
+      "vm.swappiness" = lib.mkDefault (if config.zramSwap.enable then 180 else 1);
+    };
 
     # nixos-native switches, so their assertions and side effects come along
     security.protectKernelImage = true; # kexec_load_disabled + nohibernate
@@ -160,19 +190,14 @@ in {
     # use_tempaddr = 2 (generate temporary addresses AND prefer them as source);
     # "enabled" is only 1, which generates but does not prefer them.
     networking.tempAddresses = lib.mkDefault "default";
-    boot.blacklistedKernelModules = [
-      "dccp" "sctp" "rds" "tipc"
-      "n-hdlc" "ax25" "netrom" "x25"
-      "rose" "decnet" "econet" "af_802154"
-      "ipx" "appletalk" "atm" "can"
-      # good lord there are lots of zerodays these days
-      "rxrpc" "algif_aead" "rds" "rds_tcp"
-      # these are technically for protocol encryption but they're so 
-      # vulnerable and neither mullvad nor tailscale use them, and if
-      # you're using something that does, you should probably be using
-      # something else.
-      "esp4" "esp6" 
-    ];
+    # `blacklist` only stops a module being autoloaded through its aliases
+    # (a socket() for its protocol family, say). the install line makes every
+    # other route fail too: an explicit modprobe, or being pulled in as a
+    # dependency.
+    boot.blacklistedKernelModules = cfg.blockedModules;
+    boot.extraModprobeConfig = lib.concatMapStrings (
+      m: "install ${m} ${pkgs.coreutils}/bin/false\n"
+    ) cfg.blockedModules;
     boot.initrd.kernelModules = [ "jitterentropy_rng" ];
   };
 }

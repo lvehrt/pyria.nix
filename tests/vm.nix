@@ -63,7 +63,7 @@ let
         rules = m.succeed("auditctl -l")
         # auditctl -l prints watches as "-k name" and syscall rules as "key=name"
         has_key = lambda k: re.search(rf"(-k |key=){k}$", rules, re.M) is not None
-        for k in ["identity", "sudoers", "kexec", "time", "modules", "root-exec", "id-change", "root-ssh"]:
+        for k in ["identity", "sudoers", "kexec", "time", "modules", "root-exec", "daemon-escalation", "id-change", "root-ssh"]:
             assert has_key(k), f"{m.name}: audit rule {k} not loaded:\n{rules}"
         assert not has_key("exec") and not has_key("socket"), f"{m.name}: verbose audit rules loaded at standard"
         # escalation: sudo-rs, wheel-only
@@ -75,6 +75,14 @@ let
         conf = m.succeed("systemctl show -p ExecStart --value chronyd | grep -o '/nix/store/[^ ;]*chrony.conf' | head -1").strip()
         m.succeed(f"grep -q '^authselectmode require' {conf}")
         m.succeed(f"grep -q 'nts' {conf}")
+        # dns: resolved is the resolver and it insists on tls
+        m.wait_for_unit("systemd-resolved.service")
+        m.succeed("resolvectl status | grep -q '+DNSOverTLS'")
+        # blocked modules can't be loaded by hand either, and perf sits at
+        # the strictest level this kernel implements
+        m.fail("modprobe sctp")
+        expect_sysctl(m, "kernel.perf_event_paranoid", 2)
+        expect_sysctl(m, "vm.swappiness", 1)
         # no core dumps
         m.succeed("systemd-analyze cat-config systemd/coredump.conf | grep -q '^Storage=none'")
   '';
@@ -102,7 +110,7 @@ in
     m.succeed(as_alice(m, "unshare -U true"))
     m.succeed("grep -q hardened /etc/ld-nix.so.preload")
     m.succeed("grep -q '^sandbox = true' /etc/nix/nix.conf")
-    m.succeed("grep -q '^allowed-users = \\*' /etc/nix/nix.conf")
+    m.succeed("grep -q '^allowed-users = root @wheel' /etc/nix/nix.conf")
     m.fail("grep -qw nosmt /proc/cmdline")
   '';
 
@@ -128,5 +136,35 @@ in
     m.fail("test -s /etc/ld-nix.so.preload")
     m.succeed("grep -q '^sandbox = true' /etc/nix/nix.conf")
     assert "arch=b32" in m.succeed("auditctl -l")
+  '';
+
+  userspace = test "userspace" profiles.userspace ''
+    # hidepid: alice sees her own processes and nobody else's, while the
+    # daemons that need the full picture still run
+    assert "hidepid=invisible" in m.succeed("findmnt -no OPTIONS /proc")
+    m.succeed(as_alice(m, "test -d /proc/self"))
+    m.fail(as_alice(m, "test -e /proc/1"))
+    m.succeed("test -e /proc/1")
+    m.succeed("systemctl is-active systemd-logind.service")
+    m.succeed("loginctl list-sessions")
+    m.succeed("systemctl start polkit.service")
+    # noexec scratch space: the same script runs from /root and not from there
+    m.succeed("printf '#!/bin/sh\\nexit 0\\n' > /root/t && chmod +x /root/t && /root/t")
+    for mnt in ["/dev/shm", "/tmp"]:
+        opts = m.succeed(f"findmnt -no OPTIONS {mnt}")
+        assert "noexec" in opts and "nosuid" in opts and "nodev" in opts, f"{mnt}: {opts}"
+        m.succeed(f"cp /root/t {mnt}/t && chmod +x {mnt}/t")
+        m.fail(f"{mnt}/t")
+    # audit rules are locked: enabled 2, and a change is refused
+    assert "enabled 2" in m.succeed("auditctl -s")
+    m.fail("auditctl -D")
+    # allocator: preloaded everywhere except inside an exempt package
+    m.succeed("grep -q hardened_malloc /proc/self/maps")
+    assert m.succeed("malloc-probe || true").strip() == "0"
+    assert m.succeed(as_alice(m, "malloc-probe || true")).strip() == "0"
+    # sshd: keys only
+    conf = m.succeed("sshd -T").lower()
+    assert "passwordauthentication no" in conf and "kbdinteractiveauthentication no" in conf, conf
+    assert "maxauthtries 3" in conf, conf
   '';
 }

@@ -20,6 +20,25 @@
     pyria.security.apparmor.dbusMediation = true;
     pyria.security.noSetuidWrappers = true;
   };
+  hybrid-luks = {
+    pyria.boot.enable = true;
+    pyria.boot.luks.enable = true;
+    pyria.boot.luks.mode = "hybrid";
+  };
+  exposure-missing-service = {
+    pyria.services.no-such-service.maxExposure = 5;
+  };
+  exempt-no-userns =
+    { pkgs, ... }:
+    {
+      pyria.kernel.config = "fortress";
+      pyria.nix.localBuilds = "unsandboxed";
+      pyria.security.allocator.exempt = [ pkgs.hello ];
+    };
+  noexec-tmp-twice = {
+    pyria.security.noexec.tmp = true;
+    boot.tmp.useTmpfs = true;
+  };
   fortress-sandboxed = {
     pyria.kernel.config = "fortress";
     pyria.nix.localBuilds = "sandboxed";

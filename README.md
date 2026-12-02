@@ -19,10 +19,10 @@ compatibility for nix. this is intentional. there are ideas in the basin for
 securing the boot process, more userspace hardening, etc, but they are not 
 close enough to completion to include in this project as it stands.
 
-pyria's home-manager module is currently a simple subset of the nixos module,
-only functionality that's relevant to a user's configuration is included. it
-should work on any nix home-manager flake, and i use it on my non-nixos machine
-to test that.
+there is no home-manager module yet: the flake exports the two nixos modules
+(`pyria`, `pyria-boot`) and `lib.exemptFromAllocator` (see the allocator
+section on page 2), which works from home-manager as well. a home-manager
+subset of the nixos module is planned.
 
 despite that, do note that this project is still a work in progress. i run a
 lot of the configurations set up on this flake on my own linux install, but i'm
@@ -52,6 +52,11 @@ kernel parameters) are used. these config options are available at
 every knob below was checked against the nixos 7.3 kernel and nixpkgs 26.11.
 knobs that only exist on other distros' kernels are silently ignored by the
 kernel, which makes them worse than useless: they look like protection.
+
+for the same reason `pyria.kernel` is x86_64 only for now and says so with an
+assertion: `ia32_emulation`, `vsyscall`, `intel_iommu`, `mem_encrypt` and the
+mmap entropy limits are x86 things, and another architecture would drop or
+reject them without a word.
 
 ### kernel flavor
 
@@ -167,13 +172,23 @@ attacks.
 files, and prevents privilege escalation via O_CREAT.
 - `dev.tty.ldisc_autoload=0` - disables automatic TTY line discipline module
 loading.
-- `kernel.sysrq=4` - only allow `sync` sysrqs.
+- `kernel.sysrq=4` - a bitmask, not a level: 4 leaves only keyboard control
+(SAK, which kills everything on the current console, and unraw). sync (16),
+remount (32), signalling (64), reboot (128) and the debugging dumps (8) are all
+off.
 - `kernel.warn_limit=100` / `kernel.oops_limit=100` - panic after 100 kernel
 WARN()s or oopses. `oops=panic` already panics on the first oops in most
 contexts; these catch exploits that brute-force through repeated warnings or
 oopses that don't panic. a healthy machine never gets near 100.
 - `kernel.randomize_va_space=2` - full ASLR.
-- `kernel.perf_event_paranoid=3` - `perf` events restricted to root only.
+- `kernel.perf_event_paranoid=2` - the strictest level mainline implements:
+unprivileged users can profile their own userspace and nothing else. the `3`
+many guides set (no perf at all without `CAP_PERFMON`) is a debian/grsecurity
+patch and behaves exactly like 2 on a nixpkgs kernel, so pyria doesn't pretend.
+kernel-side perf is also closed by `lockdown=confidentiality`.
+- `vm.swappiness=1` - keep anonymous memory (keys, decrypted data) out of
+disk-backed swap as long as possible. with `zramSwap` on it's 180 instead:
+there swap never leaves ram, and the kernel should use it early.
 - `kernel.yama.ptrace_scope=1` - a process may only ptrace its own children.
   scope 3 (global disable) was considered but rejected: debuggers and
   proton-battleye have legitimate reasons to ptrace child processes. instead,
@@ -211,10 +226,18 @@ the limit binds root as well, so it also breaks the nix build sandbox. there's
 no mainline knob that keeps userns for nix-daemon alone, so
 `pyria.nix.localBuilds` makes the trade explicit:
 
+only root and `@wheel` may talk to the nix daemon in every mode
+(`nix.settings.allowed-users`, a `mkDefault`): it's a root service, and other
+accounts have no business sending it derivations. add users or `"*"` back if
+non-wheel accounts use nix. pyria also warns when
+`nix.settings.trusted-users` lists anyone but root, since a trusted user can
+have the daemon run code as root, which makes the account root without a
+password (`pyria.nix.warnTrustedUsers = false` silences it).
+
 - `"sandboxed"` - the nixos default. needs user namespaces.
 - `"unsandboxed"` - the default when userns is off. builds run as nixbld
-  users without a sandbox, so only root and `@wheel` may talk to the nix daemon
-  (`allowed-users`): untrusted users can't submit build code.
+  users without a sandbox, which is where the `allowed-users` restriction
+  matters most: untrusted users can't submit build code.
 - `"none"` - no local builds at all (`max-jobs = 0`). build on another machine
   and copy the closure over (`nixos-rebuild --build-host`, deploy-rs, colmena).
   the strongest choice for a fortress machine.
@@ -286,18 +309,25 @@ older games. can be turned on outside fortress too.
 
 `nosmt` above now comes from `security.allowSimultaneousMultithreading = false`.
 
-### blacklisted modules
+### blocked modules
 
-the following modules have been blacklisted; they've fallen out of mainstream
-use, have large attack surfaces, and are often ripe with CVEs:
+`pyria.kernel.blockedModules` lists modules that have fallen out of mainstream
+use, have large attack surfaces, and keep collecting CVEs:
 ```
-  "dccp" "sctp" "rds" "tipc"
+  "dccp" "sctp" "rds" "rds_tcp" "tipc"
   "n-hdlc" "ax25" "netrom" "x25"
   "rose" "decnet" "econet" "af_802154"
   "ipx" "appletalk" "atm" "can"
-  "rxrpc" "algif_aead" "rds" "rds_tcp"
+  "rxrpc" "algif_aead"
   "esp4" "esp6"
 ```
+each one is blacklisted *and* gets a modprobe `install` line that fails. a
+blacklist alone only stops autoloading through the module's aliases (a
+`socket()` for its protocol family); it doesn't stop `modprobe sctp` or the
+module coming in as a dependency. `algif_aead`'s siblings `algif_hash` and
+`algif_skcipher` are deliberately not on the list: iwd, bluez and cryptsetup's
+luks2 keyslot handling use them. to get a module back, replace the list:
+`lib.remove "can" options.pyria.kernel.blockedModules.default`.
 
 ## page 2: hardening userspace
 
@@ -318,9 +348,22 @@ records:
   investigations.
 
 every rule carries a key (`ausearch -k root-exec`), exec rules cover
-`execveat` too, and the exec and module rules get 32-bit (`arch=b32`)
-variants unless `disableIa32` removed that entry point. chrony's routine
-`adjtimex` calls aren't logged. this module existed before but was never
+`execveat` too, and every syscall rule gets a 32-bit (`arch=b32`) variant
+unless `disableIa32` removed that entry point, with the names the 32-bit table
+uses (`setuid32`, `clock_settime64`, ...). the one exception is kexec, which
+libaudit can't name on i386 and which is disabled anyway. chrony's routine
+`adjtimex` calls aren't logged.
+
+the login-based rules can't see a compromised daemon (services have no audit
+login id), and logging every root exec by a service would drown the log. so
+`standard` also records the one thing a service account has no routine reason
+to do: come out of an `execve` as root when it didn't go in as root (su, sudo,
+pkexec, any setuid binary), under the key `daemon-escalation`.
+
+`pyria.security.audit.immutable` (opt-in) locks the rules after loading
+(`-e 2`): nobody, root included, can change them or switch auditing off until
+the next boot. cost: a rebuild that changes audit rules needs a reboot to take
+effect. this module existed before but was never
 imported, so none of it ran; the old `/sbin/insmod` style watches were replaced
 with syscall rules, since nothing lives in `/sbin` on nixos.
 
@@ -373,6 +416,30 @@ unauthenticated source (`authselectmode require`) and needs
 cost: outbound tcp 4460 (nts key exchange) plus udp 123 to those servers; with
 an egress firewall, allow both or the clock stops being disciplined. it
 doesn't fall back to plain ntp.
+- **dns over tls** (`pyria.security.network.dot`). systemd-resolved becomes the
+system resolver with `DNSOverTLS=yes` and `DNSSEC=true` for every domain,
+against `pyria.security.network.dot.servers` (quad9 by default). no plaintext
+fallback: on a network that blocks tcp 853, names stop resolving, and strict
+dnssec trips over captive portals and badly signed zones. tailscale's magicdns
+keeps working, since tailscaled turns both off for its own link.
+`pyria.security.network.tailscale.enable` opens tailscale's udp port.
+- **sshd defaults** (`pyria.security.ssh.harden`). where `services.openssh` is
+enabled: no password or keyboard-interactive logins, three attempts per
+connection, a 30 second login window. root login stays at the nixpkgs default
+(key only), because deploy tools depend on it. put a key in place before this
+reaches a machine you log into with a password.
+- **hardened allocator, with exemptions** (`pyria.security.allocator`).
+hardened_malloc is preloaded into every process. chromium, electron apps and
+some games crash or crawl under it; list those in
+`pyria.security.allocator.exempt` and pyria installs them wrapped, so their
+binaries and `.desktop` entries start in a mount namespace where the preload
+file is empty. for packages installed elsewhere (home-manager, a user profile)
+the wrapper is `pyria.lib.exemptFromAllocator pkgs <package>`. it uses
+bubblewrap: user namespaces are required (an assertion under `"fortress"`), and
+the program runs with `no_new_privs`, so setuid helpers don't work inside it.
+- **apparmor.nix's overlay only with apparmor**. an overlay can replace any
+package, so the one from the `apparmor-nix` input is applied only while
+`security.apparmor.enable` is on.
 - **unencrypted swap warning** (`pyria.security.swap.warnUnencrypted`). swap
 holds whatever was paged out, keys included. `swapDevices` is yours, so pyria
 warns about raw `/dev/...` partitions that aren't `randomEncryption`'d or behind
@@ -381,10 +448,10 @@ warns about raw `/dev/...` partitions that aren't `randomEncryption`'d or behind
 `pyria.security.swap.zram` (opt-in) uses zram instead: compressed swap that
 never touches the disk.
 
-### subsection 0.5: appliance knobs (opt-in only)
+### subsection 0.5: opt-in knobs
 
-two options never follow `pyria.enable`, because they break interactive
-machines:
+these never follow `pyria.enable`, because each of them breaks something on an
+ordinary interactive machine:
 
 - `pyria.security.lockKernelModules` - `modules_disabled=1` once boot settles.
   hardware plugged in later only works if its driver is in `boot.kernelModules`.
@@ -405,14 +472,29 @@ machines:
   cost: no `passwd`/`useradd`, every change is a rebuild. on tmpfs-root setups
   `/var/lib/nixos` must be persisted (userborn keeps passwd/group there), or
   uids get reassigned on every boot.
+- `pyria.security.hidepid` (experimental) - `/proc` mounted with
+  `hidepid=invisible`: a user sees only their own processes. members of the
+  `proc` group are exempt, and logind, polkit and rtkit are put in it. systemd
+  doesn't support this system-wide, and anything else that inspects other
+  users' processes needs the group too.
+- `pyria.security.noexec.shm` / `pyria.security.noexec.tmp` - `/dev/shm` and a
+  tmpfs `/tmp` mounted `noexec` (both are already `nosuid,nodev`), so the two
+  world-writable scratch directories can't be used to drop and run a payload.
+  cost: jits and emulators that map executable shm files, and installers or
+  appimages that run out of `/tmp`. pyria mounts `/tmp` itself for this, so
+  `boot.tmp.useTmpfs` must be off. nix builds aren't affected.
 - `pyria.services.<name>.harden` - a systemd sandboxing baseline for a named
   service: read-only system and home (`ProtectSystem=strict`, `ProtectHome`),
-  `NoNewPrivileges`, private tmp and devices, kernel/clock/hostname protection,
-  no namespaces, `MemoryDenyWriteExecute`, a `@system-service` syscall filter,
-  inet/unix sockets only, umask 077. all `mkDefault`, so the service's own module
-  wins where it disagrees. the two most often loosened are `ProtectSystem`
-  (add `ReadWritePaths`) and `MemoryDenyWriteExecute` (anything with a jit:
-  node, java, .net, some transcoders). a name with no such service fails an
+  `NoNewPrivileges`, no capabilities at all (`CapabilityBoundingSet=`), private
+  tmp and devices, kernel/clock/hostname protection, `/proc` reduced to the
+  service's own processes (`ProtectProc`, `ProcSubset=pid`), no namespaces,
+  `MemoryDenyWriteExecute`, a `@system-service` syscall filter, inet/unix
+  sockets only, umask 077. all `mkDefault`, so the service's own module wins
+  where it disagrees. the ones most often loosened are `ProtectSystem` (add
+  `ReadWritePaths`), `MemoryDenyWriteExecute` (anything with a jit: node, java,
+  .net, some transcoders), `CapabilityBoundingSet` (a port below 1024 needs
+  `CAP_NET_BIND_SERVICE`) and `ProcSubset` (runtimes that read `/proc/cpuinfo`
+  or `/proc/meminfo`). a name with no such service fails an
   assertion.
 - `pyria.services.<name>.maxExposure` - fail the build if `systemd-analyze
   security` rates the service above this score (0-10). set it to the score you
@@ -474,5 +556,8 @@ evaluates every profile in `tests/profiles.nix`, checks that each config in
 `tests/must-fail-build.nix` fails its build check, and with `--vm` boots the
 defaults, fortress and eacCompat profiles in qemu and checks the running
 kernel: cmdline, lockdown level, active lsms, sysctls, userns, audit rules,
-nix daemon settings and the escalation tool.
+nix daemon settings, the escalation tool, dns over tls and that a blocked
+module can't be loaded. a fourth vm, `userspace`, boots the opt-ins a desktop
+can live with and checks hidepid, the noexec mounts, locked audit rules, the
+allocator exemption and the sshd defaults.
 

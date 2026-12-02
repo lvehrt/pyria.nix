@@ -19,5 +19,10 @@
       pyria = import ./modules/nixos/pyria { inherit inputs nixpkgs apparmor-nix; };
       pyria-boot = import ./modules/nixos/pyria-boot { inherit inputs lanzaboote; };
     };
+    lib = {
+      # pyria.lib.exemptFromAllocator pkgs pkgs.chromium: the package with
+      # the hardened allocator preload masked, see lib/exempt-allocator.nix
+      exemptFromAllocator = pkgs: import ./lib/exempt-allocator.nix { inherit pkgs; };
+    };
   };
 }

@@ -33,8 +33,16 @@ let
   #   StateDirectory/RuntimeDirectory/ReadWritePaths
   # - MemoryDenyWriteExecute breaks anything with a jit (node, java, .net,
   #   luajit, some media transcoders)
+  # - CapabilityBoundingSet = "" drops every capability, including
+  #   CAP_NET_BIND_SERVICE: a daemon on a port below 1024 needs that one back
+  # - ProcSubset = "pid" hides /proc/cpuinfo, /proc/meminfo and friends, which
+  #   some runtimes read at startup
   baseline = lib.mapAttrs (_: lib.mkDefault) {
     NoNewPrivileges = true;
+    CapabilityBoundingSet = "";
+    AmbientCapabilities = "";
+    ProcSubset = "pid";
+    RemoveIPC = true;
     PrivateTmp = true;
     PrivateDevices = true;
     ProtectSystem = "strict";
@@ -73,11 +81,17 @@ in
   assertions = lib.mapAttrsToList (
     name: _:
     let
-      svc = config.systemd.services.${name};
+      # harden defines a (then empty) unit of that name; maxExposure alone
+      # doesn't, so the lookup needs a fallback to get as far as the message
+      svc =
+        config.systemd.services.${name} or {
+          script = "";
+          serviceConfig = { };
+        };
     in
     {
       assertion = svc.script != "" || svc.serviceConfig ? ExecStart;
-      message = "pyria.services.${name}.harden: there's no systemd service called ${name} (no ExecStart or script).";
+      message = "pyria.services.${name}: there's no systemd service called ${name} (no ExecStart or script).";
     }
   ) (hardened // capped);
 }
