@@ -291,6 +291,10 @@ what changes against the normal configuration:
   entries plus what wine dlopens; see `kernel/eac-runtime.nix`.
 - `systemd-sysext.service` is enabled, so an eac sysext image in
   `/var/lib/extensions` is merged again at every boot.
+- `/usr/lib/systemd/system` and `/usr/local/bin` exist. nixos' `/usr` is
+  writable, so eac installs the traditional way (binary in `/usr/local/bin`,
+  units in `/usr/lib/systemd/system`) and expects those fhs directories to be
+  there. with a root wiped at boot, persist them and `/var/lib/easyanticheat_eos`.
 
 setting `userNamespaces = false`, `disableIa32 = true` or the hardened allocator
 together with it is an assertion.

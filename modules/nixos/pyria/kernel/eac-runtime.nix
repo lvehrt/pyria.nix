@@ -100,6 +100,19 @@ in
     # would be merged once by the installer and gone after the next boot
     # (and the launcher would ask for root again). merge it at every boot.
     systemd.additionalUpstreamSystemUnits = [ "systemd-sysext.service" ];
+
+    # outside proton, nixos' /usr is writable, so eac takes the traditional
+    # install path: the binary into /usr/local/bin, units into
+    # /usr/lib/systemd/system (which systemd searches on nixos too). it only
+    # creates the leaf directories (sockets.target.d) and expects these fhs
+    # parents to exist; without them it fails with "installation failed with
+    # 4". on a root that's wiped at boot, persist both plus
+    # /var/lib/easyanticheat_eos, or eac reinstalls (and asks for root) on
+    # every boot.
+    systemd.tmpfiles.rules = [
+      "d /usr/lib/systemd/system 0755 root root -"
+      "d /usr/local/bin 0755 root root -"
+    ];
     systemd.services.systemd-sysext.wantedBy = [ "sysinit.target" ];
 
     # the launcher appimage, GE-Proton and the easyanticheat_eos service are

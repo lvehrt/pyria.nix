@@ -149,6 +149,9 @@ in
     m.succeed("test -e /run/current-system/sw/share/nix-ld32/lib/libX11.so.6")
     m.succeed("test -e /run/current-system/sw/share/nix-ld32/lib/ld.so")
     m.succeed("systemctl is-enabled systemd-sysext.service")
+    # the fhs parents eac's installer expects on a writable /usr
+    m.succeed("test -d /usr/lib/systemd/system && test -d /usr/local/bin")
+    m.fail("test -e /usr/lib/systemd/system/sockets.target.d")
     m.wait_for_unit("systemd-binfmt.service")
     m.succeed("test -e /proc/sys/fs/binfmt_misc/appimage_type_2")
     m.succeed("test -e /sys/kernel/btf/vmlinux")
