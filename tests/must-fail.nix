@@ -20,6 +20,11 @@
       pyria.kernel.eacCompat = true;
       boot.extraModulePackages = [ pkgs.hello ];
     };
+  # eac's installer needs pkexec, the launcher appimage fusermount3
+  eac-no-setuid = {
+    pyria.kernel.eacCompat = true;
+    pyria.security.noSetuidWrappers = true;
+  };
   eac-nvidia = {
     pyria.kernel.eacCompat = true;
     services.xserver.videoDrivers = [ "nvidia" ];

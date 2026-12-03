@@ -138,8 +138,20 @@ in
     assert m.succeed("uname -r").strip().endswith(".fc45.x86_64"), m.succeed("uname -r")
     m.succeed("modprobe dummy && test -d /sys/module/dummy")
     expect_sysctl(m, "kernel.tainted", 0)
-    assert "lockdown=integrity" in cmdline(m)
-    assert "iommu.passthrough=0" in cmdline(m)
+    # literal strings epic's launcher and the game look for
+    for p in ["lockdown=integrity", "iommu.passthrough=0", "intel_iommu=on",
+              "sysctl.kernel.kexec_load_disabled=1"]:
+        assert p in cmdline(m), f"{p} missing from cmdline"
+    # userspace eac's installer and GE-Proton rely on
+    m.succeed("test -u /run/wrappers/bin/pkexec")
+    m.succeed("test -e /lib64/ld-linux-x86-64.so.2 && test -e /lib/ld-linux.so.2")
+    m.succeed("test -e /run/current-system/sw/share/nix-ld/lib/libX11.so.6")
+    m.succeed("test -e /run/current-system/sw/share/nix-ld32/lib/libX11.so.6")
+    m.succeed("test -e /run/current-system/sw/share/nix-ld32/lib/ld.so")
+    m.succeed("systemctl is-enabled systemd-sysext.service")
+    m.wait_for_unit("systemd-binfmt.service")
+    m.succeed("test -e /proc/sys/fs/binfmt_misc/appimage_type_2")
+    m.succeed("test -e /sys/kernel/btf/vmlinux")
     lsms = m.succeed("cat /sys/kernel/security/lsm").strip().split(",")
     assert "apparmor" not in lsms, lsms
     assert lockdown(m) == "integrity", lockdown(m)

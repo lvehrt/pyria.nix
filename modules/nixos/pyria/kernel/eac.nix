@@ -12,7 +12,8 @@
 #   4. measured boot                                  -> fedora's grub measures
 #   5. iommu on, passthrough off                      -> config.nix, assert below
 #   6. lockdown=integrity, set explicitly at boot     -> config.nix, assert below
-#   7. kexec explicitly disabled                      -> protectKernelImage
+#   7. kexec explicitly disabled                      -> protectKernelImage +
+#                                                        cmdline, eac-runtime.nix
 #   8. bpf lsm loaded and active                      -> security.lsm, assert below
 # steam/proton additionally need user namespaces (pressure-vessel) and 32-bit
 # syscalls (the steam client).
@@ -28,7 +29,10 @@ let
   ];
 in
 {
-  imports = [ ./fedora.nix ];
+  imports = [
+    ./fedora.nix
+    ./eac-runtime.nix
+  ];
 
   config = lib.mkIf (cfg.enable && cfg.eacCompat) {
     assertions = [
@@ -87,16 +91,24 @@ in
         '';
       }
       {
-        assertion =
-          lib.elem "lockdown=integrity" params
-          && lib.elem "iommu.passthrough=0" params
-          && config.security.protectKernelImage;
+        assertion = config.security.protectKernelImage;
         message = ''
-          pyria.kernel.eacCompat needs lockdown=integrity and
-          iommu.passthrough=0 on the kernel command line and
-          security.protectKernelImage (kexec disabled): eac v2 checks all three.
+          pyria.kernel.eacCompat needs security.protectKernelImage: eac v2
+          requires kexec to be disabled.
         '';
       }
+    ]
+    # the launcher and the game read these off /proc/cmdline as literal
+    # strings: the game refuses to start without "intel_iommu=on" even on amd
+    # cpus, where the parameter does nothing.
+    ++ map (p: {
+      assertion = lib.elem p params;
+      message = "pyria.kernel.eacCompat: eac v2 looks for the literal kernel parameter ${p}, which is missing.";
+    }) [
+      "lockdown=integrity"
+      "iommu.passthrough=0"
+      "intel_iommu=on"
+      "sysctl.kernel.kexec_load_disabled=1"
     ]
     ++ map (opt: {
       assertion = kernel.config.isYes opt;

@@ -41,6 +41,10 @@
             game process breaks some games and looks like injection).
           - user namespaces and 32-bit syscalls stay on (pressure-vessel and
             the Steam client need them), even under "fortress".
+          - setuid pkexec (EAC's installer asks for root through it), the
+            AppImage binfmt handler, nix-ld with GE-Proton's libraries
+            (64- and 32-bit), and systemd-sysext at boot: the launcher runs
+            GE-Proton straight on the host, see kernel/eac-runtime.nix.
           Booting it through a chain EAC accepts is pyria.boot.eac's job (a
           separate "eac" specialisation entry). See kernel/eac.nix.
         '';

@@ -278,9 +278,39 @@ what changes against the normal configuration:
 - no hardened_malloc preload (it lands in every game process).
 - user namespaces and 32-bit syscalls stay on even under `"fortress"`
   (pressure-vessel and the steam client need them).
+- `sysctl.kernel.kexec_load_disabled=1` on the command line, the form the
+  launcher's readiness check documents. the literal strings the launcher and
+  game look for (`lockdown=integrity`, `iommu.passthrough=0`, `intel_iommu=on`
+  even on amd, the kexec one) are each an assertion.
+- **setuid pkexec comes back** (it's off elsewhere, pwnkit): eac's installer
+  asks for root through it. `pyria.security.noSetuidWrappers` is an assertion.
+- **fhs binaries run.** the launcher is an appimage (`programs.appimage` with
+  binfmt), and it runs GE-Proton straight on the host, not inside steam's
+  container, so nix-ld gets the libraries GE-Proton needs, 64- and 32-bit
+  (`/lib/ld-linux.so.2` too). the list is GE-Proton's unresolved `NEEDED`
+  entries plus what wine dlopens; see `kernel/eac-runtime.nix`.
+- `systemd-sysext.service` is enabled, so an eac sysext image in
+  `/var/lib/extensions` is merged again at every boot.
 
 setting `userNamespaces = false`, `disableIa32 = true` or the hardened allocator
 together with it is an assertion.
+
+what eac v2 runs, as observed on the fortnite beta (2026-12-02): nothing of
+epic's runs outside the game, only a systemd socket waits. on the first launch
+its installer (via `systemd-run --user`, then pkexec) puts a closed-source
+root service, `easyanticheat_eos`, onto the system with all capabilities and
+no sandboxing. while the game runs that service loads seven bpf programs. six
+are narrow lsm hooks that hide the game and the service from inspection, root
+included, and track what code the game maps. **one logs every program started
+on the whole system** (time, pid, uid, parent, full path) for as long as the
+game runs. what the service does with that log isn't visible from outside.
+all seven unload when the game exits. to remove eac:
+
+```
+sudo rm /var/lib/extensions/easyanticheat_eos.raw  # if it used a sysext
+sudo rm -r /var/lib/easyanticheat_eos
+sudo systemd-sysext refresh && sudo systemctl daemon-reload
+```
 
 fedora's kernel config is committed as `pkgs/fedora-eac/kernel.config`: nixos
 reads kernel config at eval time, and the build refuses to finish if the
