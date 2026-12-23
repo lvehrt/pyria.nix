@@ -1,33 +1,33 @@
 {
   "fedora": "45",
   "kernel": {
-    "version": "7.3.6",
+    "version": "7.3.10",
     "release": "300.fc45"
   },
   "rpms": {
     "kernel-core": {
-      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.6/300.fc45/x86_64/kernel-core-7.3.6-300.fc45.x86_64.rpm",
-      "hash": "sha256-HaNAegUpyADWlUC1ZBVtU0ZXiQHZyTi7hs9kqTwUbLY="
+      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.10/300.fc45/x86_64/kernel-core-7.3.10-300.fc45.x86_64.rpm",
+      "hash": "sha256-Gykwsn5TlvlvpFgiSRIYqybR7PQWiGDTZDEdsJhs30M="
     },
     "kernel-modules-core": {
-      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.6/300.fc45/x86_64/kernel-modules-core-7.3.6-300.fc45.x86_64.rpm",
-      "hash": "sha256-c5snk8cv+56yYyZ+HgvF1okcAHwfR7/e2ACrm4BlwWw="
+      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.10/300.fc45/x86_64/kernel-modules-core-7.3.10-300.fc45.x86_64.rpm",
+      "hash": "sha256-+E2zXE4nNhh0jyDWv/ufporGsW7zXKUbCCK+Jyhr510="
     },
     "kernel-modules": {
-      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.6/300.fc45/x86_64/kernel-modules-7.3.6-300.fc45.x86_64.rpm",
-      "hash": "sha256-IORmlH8FkkO32ZoIpG7blJm+vdJxSNVxvCZ8nywwtzg="
+      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.10/300.fc45/x86_64/kernel-modules-7.3.10-300.fc45.x86_64.rpm",
+      "hash": "sha256-6a0M9vPFjxvnB21pkRWdPAy3ddCyAgFCxN5nqWoAiT8="
     },
     "kernel-modules-extra": {
-      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.6/300.fc45/x86_64/kernel-modules-extra-7.3.6-300.fc45.x86_64.rpm",
-      "hash": "sha256-1+CSrjo0KVrfuFD0/ENcyuGBS61tue3PDcBXG0UfE4c="
+      "url": "https://kojipkgs.fedoraproject.org/packages/kernel/7.3.10/300.fc45/x86_64/kernel-modules-extra-7.3.10-300.fc45.x86_64.rpm",
+      "hash": "sha256-rxeSLeQuSvG3vSsxD6sWkqC46eYn7t1afuwEMdKqsIs="
     },
     "shim-x64": {
       "url": "https://kojipkgs.fedoraproject.org/packages/shim/16.1/7/x86_64/shim-x64-16.1-7.x86_64.rpm",
       "hash": "sha256-ChGfNIjl2ifKVcGGTujhMa+l7PJ2iThboJuAXrAN1gg="
     },
     "grub2-efi-x64": {
-      "url": "https://kojipkgs.fedoraproject.org/packages/grub2/2.12/83.fc45/x86_64/grub2-efi-x64-2.12-83.fc45.x86_64.rpm",
-      "hash": "sha256-wglogYbUAyN/R5tmaTH4d4z7OwcAqzDdmb9H85YbWuw="
+      "url": "https://kojipkgs.fedoraproject.org/packages/grub2/2.12/84.fc45/x86_64/grub2-efi-x64-2.12-84.fc45.x86_64.rpm",
+      "hash": "sha256-SPdVLWgEbKyk/Y+Iu3tIYvd+fK/6uridR87+xbUKrfI="
     }
   }
 }
